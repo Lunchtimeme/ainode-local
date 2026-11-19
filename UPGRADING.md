@@ -105,11 +105,18 @@ curl -s http://crawl4ai.localdomain/health                              # {"stat
 cd ~/ainode
 git fetch --tags
 git checkout v1.0.1          # or: git pull
+scripts/init-env.sh          # adds secrets this version introduced (never overwrites yours)
 scripts/render-config.sh --check    # did the vhost templates change?
 ```
 
 If `--check` reports differences, apply them with `scripts/render-config.sh --reload`
 (it tests the configuration and reloads nginx; it does not interrupt the stack).
+
+If you run the `hindsight` profile, this version adds authentication to it: create
+the LAN password once with `scripts/set-basic-auth.sh --user hindsight`, and put
+`AINODE_HINDSIGHT_API_KEY` into the client's `~/.hermes/hindsight/config.json` as
+`api_key` (Hermes reads it at startup, so restart an already-running gateway).
+The bank itself is not moved - the key extension keeps the same database schema.
 
 Then bring things up to date. Server images (SearXNG, Crawl4AI, Strata) are
 pulled; the rest are built locally, so name them explicitly if you want to limit
@@ -158,7 +165,7 @@ you made at the top of this file.
 * **Never edit `data/reverseproxy/sites-enabled/` by hand.** It is generated;
   edit `examples/reverseproxy/` and re-run `scripts/render-config.sh`.
 * **Do not put an apr1 hash in `.env`.** A `$` in a value is read as variable
-  interpolation and silently stripped; use `scripts/set-comfyui-password.sh`.
+  interpolation and silently stripped; use `scripts/set-basic-auth.sh`.
 * **Do not `docker image prune -a`** without thinking: it also removes the images
   this stack builds and your next `up` would rebuild them, which on a slow line
   is hours. `docker image prune` (dangling only) is always safe.

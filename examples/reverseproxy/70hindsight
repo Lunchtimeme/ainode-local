@@ -11,9 +11,17 @@ server {
     client_max_body_size 16M;
     proxy_buffering off;
 
-    # Hindsight (agent memory: retain / recall / reflect, plus its UI on :9999
-    # when it is started separately). No bearer header here on purpose: the
-    # service ships without authentication, so treat this vhost as LAN-only.
+    # The bank holds long-term memory, so this is the one vhost where the LAN
+    # is not trusted. Two layers:
+    #   1. HTTP basic auth here - a browser or API client needs a user from
+    #      data/reverseproxy/htpasswd/.htpasswd (scripts/set-basic-auth.sh).
+    #   2. Hindsight's own API key, injected below. Clients do not send it;
+    #      nginx replaces whatever Authorization header arrived with the bearer,
+    #      so the basic-auth credential never reaches the service.
+    auth_basic "Hindsight";
+    auth_basic_user_file /etc/nginx/htpasswd/.htpasswd;
+
+    # Hindsight (agent memory: retain / recall / reflect, plus its API docs).
     location / {
         resolver 127.0.0.11 valid=30s;
         proxy_bind $server_addr;
@@ -25,6 +33,7 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization "Bearer ${HINDSIGHT_API_KEY}";
         proxy_set_header Connection "";
         # Extraction on a local 27B takes seconds to minutes; a reflect run can
         # chain several of them.

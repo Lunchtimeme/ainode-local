@@ -7,15 +7,6 @@ A self-contained privacy-focused AI stack for interacting with LLMs and Stable D
 Everything here needs either an image rebuild (hours on a slow line) or hardware
 that is not this machine. Everything cheap has been done.
 
-- [ ] **Kokoro: install CPU-only PyTorch.** The image sets `DEVICE=cpu` /
-  `USE_GPU=false` but installs `torch` from `download.pytorch.org/whl/rocm6.4`:
-  15.6 GB of the 27.6 GB image, never used at runtime. Plan for the next Kokoro
-  build: switch the torch index URL to `https://download.pytorch.org/whl/cpu`,
-  drop `rocm-core` from the pacman list, and confirm `uv sync --extra cpu` does
-  not re-resolve torch from PyPI (keep the constraint pin Open WebUI uses).
-  Expected: ~5 GB image, build download ~3 GB instead of ~19 GB.
-- [ ] **SearXNG image digest.** `AINODE_SEARXNG_TAG=latest` is overridable but not
-  pinned by default. Pin a digest once a tag has proven stable.
 - [ ] **Open WebUI embedding model.** `RAG_EMBEDDING_MODEL=sdadas/stella-pl-retrieval`
   is a Polish model and 6.19 GB of the image. Pick deliberately and pre-download
   it in the build.
@@ -33,6 +24,19 @@ that is not this machine. Everything cheap has been done.
 
 ### Done
 
+- [x] Hindsight API authentication and a locked LAN vhost: the service runs
+      `ApiKeyTenantExtension` from `AINODE_HINDSIGHT_API_KEY`, and
+      `hindsight.localdomain` is behind HTTP basic auth that injects the bearer.
+      Both can stay LAN-reachable now.
+- [x] Hindsight LLM/decider providers are `.env`-driven; a hosted backend is a
+      four-line change, tested against OpenCode Go (`deepseek-v4.1-flash`) and
+      Jev 1.13 Free on the System One endpoint.
+- [x] Pin `hindsight` to `1.2.1` (the bank is a database) and SearXNG to the
+      digest behind the running image (`2026.11.12-de722ab1b`).
+- [x] Kokoro CPU cleanup: the dead ROCm torch layer is gone, `uv sync --extra
+      cpu` installs the CPU wheel, and `rocm-core` + the GPU device anchor stay
+      on purpose because `DEVICE=gpu` is a supported runtime option. Remaining
+      work would be a build/recreate, so it waits for a decision, not a fix.
 - [x] Initial commit
 - [x] Move all variables to .env file
       Every literal in `compose.yml` is `${VAR:-default}`; secrets live in `.env`

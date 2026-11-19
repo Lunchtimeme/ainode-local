@@ -20,7 +20,7 @@ Credentials belong in `.env` (gitignored) or `data/` (gitignored).
   without `envsubst`, refuses to run when an enabled profile's bind-mount source
   (`data/crawl4ai/config.yml`) is missing, and writes the vhosts mode 600 because
   they contain bearer tokens.
-- `scripts/set-comfyui-password.sh` — writes the ComfyUI basic-auth file.
+- `scripts/set-basic-auth.sh` — adds or resets one user in the shared basic-auth file. `set-comfyui-password.sh` is a wrapper kept for old notes.
 - `scripts/build-base.sh` — builds `ainode-base:python313` with `AINODE_USER_UID`
   from `.env`; a bare `docker build` always produces uid 1000.
 - `scripts/check-compose.sh` — renders `compose.yml` with `tests/compose.test.env`
@@ -94,12 +94,14 @@ House rules:
 | ComfyUI | `ainode-comfyui` | `ainode-comfyui:8188` | `http://comfyui.localdomain` |
 | Open WebUI | `ainode-openwebui` | `ainode-openwebui:8080` | `http://openwebui.localdomain` |
 | Strata (opt.) | `ainode-strata` | `ainode-strata:8080` | `http://strata.localdomain` |
-| Hindsight (opt.) | `ainode-hindsight` | `ainode-hindsight:8888` | `http://hindsight.localdomain` |
+| Hindsight (opt.) | `ainode-hindsight` | `ainode-hindsight:8888` | `http://hindsight.localdomain` (basic auth + API key) |
 | Hindsight decider (opt.) | `ainode-hindsight-decider` | `ainode-hindsight-decider:8000` | none, by design |
 
 `chroma` and `kokoro-fastapi` are internal-only; reach them by container name on
 `ainode-internal`. `hindsight` also publishes `127.0.0.1:8888` for the host
-(Hermes runs outside Docker and connects with `mode=local_external`).
+(Hermes runs outside Docker and connects with `mode=local_external`). That port
+requires the same API key; it is not a bypass. The LAN vhost has HTTP basic auth
+and injects the key, so a browser needs only the password.
 
 A hostname whose service is disabled in `COMPOSE_PROFILES` has no vhost at all and
 falls through to the catch-all `00default`, which answers `404` on purpose. A
@@ -198,15 +200,34 @@ after accepting the certificate.
 
 ## Hindsight — agent memory (optional, CPU only)
 
-- LAN URL: `http://hindsight.localdomain`; from the host: `http://127.0.0.1:8888`.
+- LAN URL: `http://hindsight.localdomain` (HTTP basic auth); from the host:
+  `http://127.0.0.1:8888` with the API key.
+- Auth is two layers, and both are required. `HINDSIGHT_API_TENANT_EXTENSION`
+  = `hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension` with
+  `HINDSIGHT_API_TENANT_API_KEY=$AINODE_HINDSIGHT_API_KEY` makes every bank
+  route require `Authorization: Bearer <key>`. That extension returns the
+  configured `public` schema, so turning it on does not move or hide an existing
+  bank. The LAN vhost adds HTTP basic auth from
+  `data/reverseproxy/htpasswd/.htpasswd` and injects the bearer; the basic-auth
+  credential is never forwarded. `render-config.sh` refuses to render the vhost
+  when the key is empty or the `hindsight` basic-auth user is missing.
+- Hermes client: `~/.hermes/hindsight/config.json` must hold the same key in
+  `api_key`. The plugin reads it at init, so a key change needs a restart of a
+  long-running gateway/desktop before memory works again.
+- Image is pinned (`AINODE_HINDSIGHT_TAG=1.2.1`): the bank is a database, so a
+  routine `docker compose pull` must not migrate it to an untested release.
 - CPU only. No `/dev/kfd`, no ROCm, no `x-common-render` — the embedder and
   reranker are small CPU models and the store is an embedded PostgreSQL (pg0) in
   `data/hindsight/`. Do not "optimise" it onto a GPU base image.
 - API: `POST /v1/retain`, `POST /v1/recall`, `POST /v1/reflect` (bank in the
-  path); `GET /health` returns `{"status":"healthy","database":"connected",...}`.
-- LLM for extraction comes from `AINODE_HINDSIGHT_LLM_*` in `.env`; the default
-  is the Bonsai 2 router (`ainode-ollama:8080`, model `bonsai2-27b-16k`). Nothing
-  is sent anywhere else unless that base URL is changed.
+  path); `GET /health` returns `{"status":"healthy","database":"connected",...}`
+  and is the one route without the key.
+- LLM for extraction is entirely `.env`-driven (`AINODE_HINDSIGHT_LLM_PROVIDER`,
+  `_BASE_URL`, `_MODEL`, `_API_KEY`). Default: the Bonsai 2 router
+  (`ainode-ollama:8080`, model `bonsai2-27b-16k`), so nothing leaves the
+  machine. `opencode-go` + `deepseek-v4.1-flash` is the tested hosted
+  alternative (strict json_schema and `reasoning_effort=none` both work through
+  that gateway; the provider adds its own `x-opencode-session` header).
 - A retain on the local 27B takes seconds to tens of seconds; consolidation runs
   after it. `AINODE_HINDSIGHT_LOG_LEVEL=debug` when something looks stuck.
 - `AINODE_HINDSIGHT_OBSERVATIONS` must stay `true`: the Hermes plugin recalls the
@@ -224,6 +245,13 @@ after accepting the certificate.
   `AINODE_HINDSIGHT_DECISION_PROVIDER=hindsight`. Without the second, the
   container runs and is never called. `none` (the default) sends every decision
   back to the 27B.
+- Hosted alternative, no container: provider `typesafe` (the System One shape),
+  base URL `https://opencode.ai/inference/systemone`, model `jev-1.13-free`, key
+  = the OpenCode Go key, `AINODE_HINDSIGHT_DECISION_MAX_REQUEST_TOKENS=26000`
+  (Jev's window is 32k). That endpoint answers without an `x-opencode-session`
+  header, and the provider's `jev` tokenizer is the default for `typesafe`.
+  Setting the provider away from `hindsight` leaves a running local decider
+  unused — stop it with `docker compose stop hindsight-decider`.
 - CPU only, and deliberately outside the GPU anchor. It is prefill-only, so the
   GPU's advantage is small, and vLLM would need its own ROCm build for gfx1201 —
   a third GPU runtime. Do not move it onto `x-common-render`.
@@ -267,6 +295,11 @@ curl -s http://crawl4ai.localdomain/health
 curl -s http://ollama.localdomain:11434/api/tags   | head -c 200
 curl -s http://bonsai.localdomain/v1/models  | head -c 200
 curl -s -o /dev/null -w '%{http_code}\n' http://comfyui.localdomain/
+curl -s -o /dev/null -w 'hindsight, no basic auth: %{http_code}\n' http://hindsight.localdomain/health
+curl -s -o /dev/null -w 'hindsight, wrong key:      %{http_code}\n' http://127.0.0.1:8888/v1/default/banks/hermes/stats
+KEY=$(grep '^AINODE_HINDSIGHT_API_KEY=' .env | cut -d= -f2-)
+curl -s -o /dev/null -w 'hindsight, with key:     %{http_code}\n' \
+     -H "Authorization: Bearer $KEY" http://127.0.0.1:8888/v1/default/banks/hermes/stats
 ```
 
 Expected: `check-compose.sh` prints "matches the golden config"; `config --services`
@@ -274,4 +307,5 @@ lists the core four plus whatever the profiles add; `render-config.sh --check` p
 "vhosts are up to date"; SearXNG and Ollama
 return JSON; Crawl4AI returns
 `{"status":"ok",...}`; Bonsai returns a model list; ComfyUI returns `401` without
-basic auth (that is the auth gate working).
+basic auth (that is the auth gate working); Hindsight returns `401` without basic
+auth and `401` on the loopback route without the bearer, then `200` with it.

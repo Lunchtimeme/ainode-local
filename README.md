@@ -29,7 +29,7 @@ This repository contains Docker configuration files for setting up the following
 *   **SearXNG (optional profile):** A metasearch engine that aggregates results from multiple search engines, used as a web search backend for Open WebUI.
 *   **Crawl4AI (optional profile):** A self-hosted web extraction API for agents, exposed at `crawl4ai.localdomain`.
 *   **Strata (optional profile):** An alternative local model server with OpenAI- and Anthropic-compatible endpoints. Off by default; enable with the `strata` profile.
-*   **Hindsight (optional profile):** An agent memory service (retain / recall / reflect) backed by an embedded PostgreSQL. CPU only, so it needs no GPU; the LLM that extracts facts is configurable and defaults to the Bonsai 2 router in this stack. Exposed at `hindsight.localdomain`.
+*   **Hindsight (optional profile):** An agent memory service (retain / recall / reflect) backed by an embedded PostgreSQL. CPU only, so it needs no GPU; the LLM that extracts facts is chosen entirely from `.env` and defaults to the Bonsai 2 router in this stack. Exposed at `hindsight.localdomain` behind HTTP basic auth and its own API key, so the bank can stay LAN-reachable.
 *   **Hindsight decider (optional, `hindsight-decider` profile):** A 0.8B model that answers typed yes/no, choice and score questions about a memory in one forward pass, replacing a share of the memory service's LLM calls. CPU only, internal network only, off by default.
 *   **Nginx:** A reverse proxy server, managing incoming requests and routing them to the appropriate backend services.
 
@@ -39,7 +39,7 @@ The repository is organized as follows:
 
 *   `docker` - Contains Dockerfiles for all stack components.
 *   `docker/llamacpp` - Startup script and router preset for the optional Bonsai 2 server (`start.sh`, `models.ini`). The PrismML binaries are downloaded by the user and ignored by git.
-*   `scripts` - Host-side helpers: `render-config.sh` (nginx vhosts), `set-comfyui-password.sh` (basic auth), `build-base.sh` (base image with your UID), `check-compose.sh` (regression test).
+*   `scripts` - Host-side helpers: `render-config.sh` (nginx vhosts), `set-basic-auth.sh` (basic auth users), `build-base.sh` (base image with your UID), `check-compose.sh` (regression test).
 *   `examples` - Versioned templates. `examples/reverseproxy/*` are the *source* of the generated vhosts; `examples/searxng/` and `examples/crawl4ai/` hold the runtime config files you copy into `data/`.
 *   `tests` - Golden configuration for `scripts/check-compose.sh`.
 *   `AGENTS.md` - Service access details and conventions for agents.
@@ -102,18 +102,19 @@ That is why `.env.example` starts with only `searxng,crawl4ai`: it gets you a wo
 4.  **Place SSL certificates:**
     Copy `ainode.crt` and `ainode.key` into the `ssl` directory; the reverse proxy uses them for HTTPS. Two ways to get them are in [examples/ssl/README.md](examples/ssl/README.md): a one-command self-signed certificate for trying things out, or a local CA you install once so every browser trusts the stack. Either way **the certificate must list every hostname you use** - the SAN list in `examples/ssl/ainode.conf` matches the vhosts. The `ssl` directory is gitignored so your keys never leave your machine.
 
-5.  **Create Basic Auth credentials for ComfyUI** (only if you enable the `comfyui` profile):
+5.  **Create Basic Auth credentials** (for each basic-auth service you enable: `comfyui`, `hindsight`):
     ```bash
-    scripts/set-comfyui-password.sh --user comfyui
+    scripts/set-basic-auth.sh --user comfyui
+    scripts/set-basic-auth.sh --user hindsight
     ```
-    It prompts for a password and writes `data/reverseproxy/htpasswd/.htpasswd`. The hash must not live in `.env`: `$apr1$...` contains `$`, which compose reads as variable interpolation and silently strips.
+    Each prompts for a password and updates that user in `data/reverseproxy/htpasswd/.htpasswd`, leaving the other entries alone. The hash must not live in `.env`: `$apr1$...` contains `$`, which compose reads as variable interpolation and silently strips.
 
 6.  **Configure the installation:**
     ```bash
     scripts/init-env.sh
     $EDITOR .env
     ```
-    `init-env.sh` creates `.env` from the example, locks it down, and generates `CRAWL4AI_API_TOKEN` and `SEARXNG_SECRET`. Both are needed by the default profiles: Crawl4AI authenticates to the proxy with its token, and SearXNG signs its session cookies with the secret - the example settings file only holds a placeholder. `scripts/render-config.sh` refuses to run while either is empty, so you cannot get a half-working stack by accident. Then check three things:
+    `init-env.sh` creates `.env` from the example, locks it down, and generates `CRAWL4AI_API_TOKEN`, `SEARXNG_SECRET` and `AINODE_HINDSIGHT_API_KEY`. The first two are needed by the default profiles: Crawl4AI authenticates to the proxy with its token, and SearXNG signs its session cookies with the secret - the example settings file only holds a placeholder. The Hindsight key only matters when its profile is on, but generating it up front makes that a one-line change; the container refuses to start without it. `scripts/render-config.sh` refuses to run while any enabled profile's secret is empty, so you cannot get a half-working stack by accident. Then check three things:
 
     * **Host id.** `AINODE_USER_UID` is your `id -u`; it is compiled into the images, so set it before the first build. The GPU group ids (`getent group render`, `getent group video`, third field) are applied at container start, so a wrong value costs a restart, not a rebuild.
     * **`COMPOSE_PROFILES`** - which services this machine runs. Always on: `ollama`, `openwebui`, `chroma`, `reverseproxy`. Optional: `comfyui`, `kokoro`, `searxng`, `crawl4ai`, `strata`, `hindsight`, `hindsight-decider`. A service whose profile is not listed is neither built nor started.
@@ -146,6 +147,7 @@ That is why `.env.example` starts with only `searxng,crawl4ai`: it gets you a wo
     *   SearXNG is proxied as `http://searxng.localdomain`; its port is published on loopback only.
     *   The optional Bonsai 2 endpoint is at `http://ainode-ollama:8080/v1` (LAN: `http://bonsai.localdomain`).
     *   Crawl4AI is at `http://crawl4ai.localdomain` (LAN; no credentials).
+    *   Hindsight is at `http://hindsight.localdomain` (LAN; HTTP basic auth as the `hindsight` user). Host clients skip the proxy and use `http://127.0.0.1:8888` with the API key from `.env`.
 
     The definitive hostname list is `examples/reverseproxy/`. If you run AINode on localhost and have no LAN DNS, add this to `/etc/hosts`:
     ```configuration
@@ -221,23 +223,48 @@ separate for the same reason it cannot use the anchor: the vendor's server needs
 COMPOSE_PROFILES=searxng,crawl4ai,hindsight,hindsight-decider
 AINODE_HINDSIGHT_DECISION_PROVIDER=hindsight
 
-scripts/render-config.sh                 # adds the hindsight.localdomain vhost
+scripts/set-basic-auth.sh --user hindsight   # LAN password for the vhost
+scripts/render-config.sh                     # adds the hindsight.localdomain vhost
 docker compose up -d hindsight hindsight-decider
-curl -s http://127.0.0.1:8888/health     # {"status":"healthy","database":"connected",...}
+curl -s http://127.0.0.1:8888/health         # {"status":"healthy","database":"connected",...}
 ```
 
 The bank lives in `data/hindsight/` and the 1.5 GiB of decider weights in
 `data/decider/hs-decide-1-flash` (fetched on first start, resumable); both survive
-rebuilds. The LLM that extracts facts defaults to Bonsai 2 at 16k — peak consolidation
-prompt is ~6.5k tokens, so the 128k alias only costs VRAM, and memory text never leaves
-the machine. Keep observations on: clients recall that consolidated layer first, so with
+rebuilds. Memory is data, so the service has two independent locks: an API key
+(`AINODE_HINDSIGHT_API_KEY`, required - the container refuses to start without
+one) and HTTP basic auth on the LAN vhost. The vhost injects the API key, so a
+browser only needs the password; Hermes runs on the host and uses the loopback
+port with the key. The vhost is not generated until both exist.
+
+The LLM that extracts facts is entirely `.env`-driven (`AINODE_HINDSIGHT_LLM_*`):
+the default is Bonsai 2 at 16k, because peak consolidation prompt is ~6.5k
+tokens and memory text then never leaves the machine. That default is a real
+dependency: if the Bonsai router is not running (no PrismML binaries, or
+`PRISM_ENABLE=0`), Hindsight still starts and `/health` is green, but extraction
+fails. Prove the LLM path, not just the database, by posting a short text to the
+no-persistence preview endpoint:
+```bash
+KEY=$(grep '^AINODE_HINDSIGHT_API_KEY=' .env | cut -d= -f2-)
+curl -s -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"content":"The server room is in the basement."}' \
+  http://127.0.0.1:8888/v1/default/banks/hermes/memories/dry-run-extract
+```
+A JSON answer with a non-zero `usage` means the LLM is reachable; a one-line
+input can legitimately yield zero facts. A 500 or a timeout means it is not.
+Any OpenAI-compatible endpoint works instead - see `.env.example` for an OpenCode
+Go example (`deepseek-v4.1-flash`), which trades privacy for zero VRAM. Keep
+observations on: clients recall that consolidated layer first, so with
 consolidation off a populated bank still answers "No relevant memories found".
 
 Decisions run on the CPU in bfloat16 — measured here at 0.17 s for a short request and
 6.4 s for a consolidation-sized one, against 0.44 s and 12.3 s in float32 (the vendor's
 CPU default, which also needs 5x the memory). Reflect and the mental models are off
 until the decisions have been spot-checked; set `AINODE_HINDSIGHT_DECISION_PROVIDER=none`
-to send everything back to the 27B.
+to send everything back to the 27B. The decision model can also be hosted: set the
+provider to `typesafe`, point the base URL at `https://opencode.ai/inference/systemone`
+and the model at `jev-1.13-free` to use OpenCode's free System One endpoint instead of
+the local container (`.env.example` has the full block).
 
 Endpoints, settings and the bf16 measurements: [AGENTS.md](AGENTS.md).
 

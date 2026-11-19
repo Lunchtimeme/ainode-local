@@ -40,9 +40,12 @@ if [ ! -f "$ENV_FILE" ]; then
 fi
 chmod 600 "$ENV_FILE"
 
-# Secrets that the default profiles cannot work without. WEBUI_SECRET_KEY is
-# deliberately not here: empty means Open WebUI manages its own key.
-SECRETS="CRAWL4AI_API_TOKEN SEARXNG_SECRET"
+# Secrets that a working installation needs. AINODE_HINDSIGHT_API_KEY only
+# matters when the hindsight profile is on, but generating it up front is
+# harmless and makes enabling that profile a one-line change later.
+# WEBUI_SECRET_KEY is deliberately not here: empty means Open WebUI manages its
+# own key.
+SECRETS="CRAWL4AI_API_TOKEN SEARXNG_SECRET AINODE_HINDSIGHT_API_KEY"
 
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT

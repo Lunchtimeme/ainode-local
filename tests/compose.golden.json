@@ -194,7 +194,7 @@
       "container_name": "ainode-hindsight",
       "entrypoint": null,
       "environment": {
-        "HINDSIGHT_API_DECISION_MODEL_API_KEY": "local",
+        "HINDSIGHT_API_DECISION_MODEL_API_KEY": "<redacted>",
         "HINDSIGHT_API_DECISION_MODEL_BASE_URL": "http://ainode-hindsight-decider:8000",
         "HINDSIGHT_API_DECISION_MODEL_MAX_CONCURRENT": "1",
         "HINDSIGHT_API_DECISION_MODEL_MAX_REQUEST_TOKENS": "7168",
@@ -202,7 +202,7 @@
         "HINDSIGHT_API_DECISION_MODEL_PROVIDER": "none",
         "HINDSIGHT_API_DECISION_MODEL_TIMEOUT": "120",
         "HINDSIGHT_API_ENABLE_OBSERVATIONS": "true",
-        "HINDSIGHT_API_LLM_API_KEY": "not-needed",
+        "HINDSIGHT_API_LLM_API_KEY": "<redacted>",
         "HINDSIGHT_API_LLM_BASE_URL": "http://ainode-ollama:8080/v1",
         "HINDSIGHT_API_LLM_MAX_CONCURRENT": "1",
         "HINDSIGHT_API_LLM_MODEL": "bonsai2-27b-16k",
@@ -215,10 +215,12 @@
         "HINDSIGHT_API_MENTAL_MODEL_REFRESH_USE_DECISION_MODEL": "false",
         "HINDSIGHT_API_RECALL_DECISION_MODEL_FALLBACK": "true",
         "HINDSIGHT_API_REFLECT_USE_DECISION_MODEL": "false",
-        "HINDSIGHT_API_REFLECT_WALL_TIMEOUT": "1800"
+        "HINDSIGHT_API_REFLECT_WALL_TIMEOUT": "1800",
+        "HINDSIGHT_API_TENANT_API_KEY": "<redacted>",
+        "HINDSIGHT_API_TENANT_EXTENSION": "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension"
       },
       "hostname": "ainode-hindsight",
-      "image": "ghcr.io/vectorize-io/hindsight:latest",
+      "image": "ghcr.io/vectorize-io/hindsight:1.2.1",
       "logging": {
         "driver": "none"
       },
@@ -627,7 +629,7 @@
         "SEARXNG_SECRET": "<redacted>"
       },
       "hostname": "ainode-searxng",
-      "image": "searxng/searxng:latest",
+      "image": "searxng/searxng:2026.11.12-de722ab1b",
       "logging": {
         "driver": "none"
       },
