@@ -72,12 +72,14 @@ House rules:
 - **Additive changes only.** Do not change an existing service's image, volumes,
   network, or published ports. Never restart or rebuild the ROCm services
   (`comfyui`, `ollama`, `kokoro-fastapi`, `openwebui`) without an explicit request.
-- **Optional services are compose profiles** (`comfyui`, `kokoro`, `searxng`,
-  `crawl4ai`, `strata`, `hindsight`, `hindsight-decider`); `COMPOSE_PROFILES` in `.env` is the switch. Anything
-  gated that way must also keep `reverseproxy`'s `depends_on` entry
-  `required: false` and must not leave a vhost pointing at it — an nginx
-  `proxy_pass` to a missing container stops nginx from spawning any worker and
-  silently kills every other vhost.
+- **Everything except the proxy is a compose profile** (`ollama`, `openwebui`,
+  which carries `chroma`, `comfyui`, `kokoro`, `searxng`, `crawl4ai`, `strata`,
+  `hindsight`, `hindsight-decider`); `COMPOSE_PROFILES` in `.env` is the switch.
+  Anything gated that way must keep `reverseproxy`'s `depends_on` entry
+  `required: false` and must gate its own vhost (`# render-if: profile X`). The
+  templates resolve upstreams lazily (a resolver plus a variable in `proxy_pass`),
+  so a missing backend answers 502 instead of killing nginx — but a vhost for a
+  service the installation does not run is still a bug.
 - **Target one service.** Never run bare `docker compose up -d`; it can recreate
   unrelated services. Use `docker compose up -d --no-deps <service>`.
 - **Logging is off by design.** The `x-common` anchor sets
@@ -134,7 +136,9 @@ and injects the key, so a browser needs only the password.
 
 A hostname whose service is disabled in `COMPOSE_PROFILES` has no vhost at all and
 falls through to the catch-all `00default`, which answers `404` on purpose. A
-`502` means the vhost exists but the container behind it is down.
+`502` means the vhost exists but the container behind it is down — `bonsai.localdomain`
+is the one that can do this today, when `PRISM_ENABLE=1` is set but the `ollama`
+profile is not.
 
 From another container on `ainode-internal`, use the internal address; from the
 host or another LAN device, use the `*.localdomain` name. Internal calls skip the
