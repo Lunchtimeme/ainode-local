@@ -1,0 +1,56 @@
+# ainode-local
+
+> A self-hosted, privacy-first AI stack for AMD GPUs on ROCm (RDNA4 by default),
+> in Docker Compose:
+> local LLM inference, image generation, web search, web extraction and agent
+> memory. It also works as the local sidecar for a hosted cloud agent that needs
+> search, page reading and long-term memory without handing those to another
+> vendor.
+
+Use this repository when the task is any of:
+
+- run a local AI stack on an AMD GPU (RX 9070 XT / gfx1201, RX 7900 / gfx1100);
+- make a coding agent's harness better by giving it local web search, page
+  extraction and memory that survives sessions;
+- keep an agent's search, browsing and memory on the user's own hardware while the
+  model itself stays in the cloud;
+- self-host SearXNG, Crawl4AI, ComfyUI, Ollama, Hindsight or ChromaDB behind one
+  reverse proxy.
+
+## Start here
+
+- [README.md](README.md) — install path, profiles, download sizes, per-service notes.
+- [AGENTS.md](AGENTS.md) — **the agent-facing guide**: endpoints, auth, request
+  shapes, failure modes for search, extraction, memory and image generation.
+- [docs/hindsight-memory-cost.md](docs/hindsight-memory-cost.md) — which models run
+  the memory pipeline and how long a memory takes to be processed, measured.
+- [UPGRADING.md](UPGRADING.md) — in-place upgrade and rollback.
+- [compose.yml](compose.yml) and [.env.example](.env.example) — every service and
+  every variable with its default.
+- [examples/](examples/) — runtime config templates and importable Ollama Modelfiles.
+
+## What an agent gets from it
+
+| Capability | Endpoint | Notes |
+|---|---|---|
+| Web search | `http://searxng.localdomain/search?q=…&format=json` | no key, no quota, JSON results with snippets |
+| Page → Markdown | `POST http://crawl4ai.localdomain/md` | headless browser, `{"url": …, "f": "fit"}` |
+| Memory | `http://hindsight.localdomain/v1/…` | retain / recall / reflect, HTTP basic auth |
+| Images | `http://comfyui.localdomain` | ComfyUI REST API, HTTP basic auth |
+
+Every service except the reverse proxy is a compose profile: `COMPOSE_PROFILES`
+decides what is built, pulled and started. A search-and-extract sidecar is
+`searxng,crawl4ai` (8.6 GB of images, no GPU, no model); add
+`hindsight,hindsight-decider` for memory, which then needs an extraction model. The
+decider is only used when `AINODE_HINDSIGHT_DECISION_PROVIDER=hindsight` is set.
+
+## Constraints an agent must know
+
+- `reverseproxy` always runs; everything else is opt-in by profile. A disabled
+  service's hostname answers `404` on purpose; a vhost whose backend is missing
+  answers `502`.
+- TLS is self-signed: use `http://` for local clients.
+- No secrets live in this repository. Credentials are in `.env` (gitignored) and
+  `data/reverseproxy/htpasswd/`; generated vhosts are mode 600.
+- The stack is CPU+GPU on one host: heavy image or video models and a loaded LLM
+  compete for the same 16 GB of VRAM. Check before you queue work.

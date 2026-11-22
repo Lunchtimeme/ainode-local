@@ -141,6 +141,25 @@ them changed, and your `data/` is never touched.
 
 ---
 
+## Profile split: `ollama`, `openwebui` and `chroma` became opt-in
+
+An earlier revision ran those three unconditionally and gave only the "optional"
+services a profile. Now `reverseproxy` is the only always-on service: `ollama` and
+`openwebui` are profiles, and ChromaDB rides `openwebui` because nothing else uses it.
+
+If your `.env` predates that, add them to `COMPOSE_PROFILES` before the next `up`,
+or compose will treat the running containers as orphans of the project:
+
+```bash
+# in .env: keep what you had, add the two new profiles
+grep ^COMPOSE_PROFILES= .env
+COMPOSE_PROFILES=ollama,openwebui,searxng,crawl4ai,hindsight,hindsight-decider
+```
+
+Nothing is deleted by this change: the containers keep running, and `data/ollama`,
+`data/openwebui` and `data/chroma` are untouched. `docker compose config --services`
+should list everything you expect before you run `docker compose up -d` again.
+
 ## Rolling back
 
 ```bash

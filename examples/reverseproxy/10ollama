@@ -1,4 +1,4 @@
-# render-if: none
+# render-if: profile ollama
 server {
 	listen 443 ssl;
 

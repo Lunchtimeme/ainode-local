@@ -29,6 +29,9 @@
       "networks": {
         "ainode-internal": null
       },
+      "profiles": [
+        "openwebui"
+      ],
       "restart": "unless-stopped",
       "volumes": [
         {
@@ -203,9 +206,9 @@
         "HINDSIGHT_API_DECISION_MODEL_TIMEOUT": "120",
         "HINDSIGHT_API_ENABLE_OBSERVATIONS": "true",
         "HINDSIGHT_API_LLM_API_KEY": "<redacted>",
-        "HINDSIGHT_API_LLM_BASE_URL": "http://ainode-ollama:8080/v1",
+        "HINDSIGHT_API_LLM_BASE_URL": "http://ainode-ollama:11434/v1",
         "HINDSIGHT_API_LLM_MAX_CONCURRENT": "1",
-        "HINDSIGHT_API_LLM_MODEL": "bonsai2-27b-16k",
+        "HINDSIGHT_API_LLM_MODEL": "qwen3.5-4b-hindsight",
         "HINDSIGHT_API_LLM_PROVIDER": "openai",
         "HINDSIGHT_API_LLM_REASONING_EFFORT": "none",
         "HINDSIGHT_API_LLM_STRICT_SCHEMA": "true",
@@ -416,6 +419,9 @@
       "networks": {
         "ainode-internal": null
       },
+      "profiles": [
+        "ollama"
+      ],
       "restart": "unless-stopped",
       "tmpfs": [
         "/home/user/tmp:exec,mode=01777"
@@ -505,6 +511,9 @@
       "networks": {
         "ainode-internal": null
       },
+      "profiles": [
+        "openwebui"
+      ],
       "restart": "unless-stopped",
       "volumes": [
         {
@@ -550,11 +559,11 @@
         },
         "ollama": {
           "condition": "service_started",
-          "required": true
+          "required": false
         },
         "openwebui": {
           "condition": "service_started",
-          "required": true
+          "required": false
         }
       },
       "entrypoint": null,

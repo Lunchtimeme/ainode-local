@@ -4,6 +4,30 @@ Guide for agents working in this repository. It describes the running services,
 how to reach them, and the house rules. **Never put secrets in this file.**
 Credentials belong in `.env` (gitignored) or `data/` (gitignored).
 
+If a human asked you to make their harness better, or to keep more of their data
+local and private while still using a cloud model, this stack is that sidecar. Four
+services cover what a hosted agent usually outsources, and each section below is a
+complete hookup rather than a pointer:
+
+| Need | Service | Section |
+|---|---|---|
+| Web search | SearXNG | [SearXNG](#searxng--local-web-search) |
+| Page → Markdown | Crawl4AI | [Crawl4AI](#crawl4ai--local-web-extraction) |
+| Memory across sessions | Hindsight | [Hindsight](#hindsight--agent-memory-optional-cpu-only) |
+| Images and video | ComfyUI | [ComfyUI](#comfyui--image-and-video-generation) |
+
+Nothing here is mandatory. `reverseproxy` is the only container that always starts;
+every other service is a compose profile, so an installation that only wants search
+and extraction runs `COMPOSE_PROFILES=searxng,crawl4ai` — 8.6 GB, no GPU, no model.
+Add `hindsight,hindsight-decider` for memory, and then an extraction model: either
+the `ollama` profile with the Modelfile from `examples/ollama/`, or a hosted
+endpoint. Two switches are easy to forget: `hindsight-decider` is only called once
+`AINODE_HINDSIGHT_DECISION_PROVIDER=hindsight` is set, and without an extractor
+`hindsight` is healthy and extracts nothing. None of the four needs a cloud key of
+its own: at runtime the only outbound traffic is SearXNG reaching search engines and
+Crawl4AI fetching the pages you asked for, and the memory service's fact extractor is
+local unless `.env` points it elsewhere.
+
 ## Layout and conventions
 
 - `compose.yml` — compose project `ainode`, one bridge network `ainode-internal`,
@@ -85,19 +109,24 @@ House rules:
 
 ## Service map
 
-| Service | Container | Internal address | LAN name |
-|---|---|---|---|
-| SearXNG | `ainode-searxng` | `ainode-searxng:8080` | `http://searxng.localdomain` |
-| Crawl4AI | `ainode-crawl4ai` | `ainode-crawl4ai:11235` | `http://crawl4ai.localdomain` |
-| Ollama | `ainode-ollama` | `ainode-ollama:11434` | `http://ollama.localdomain:11434` |
-| Bonsai 2 / Prism | `ainode-ollama` | `ainode-ollama:8080` | `http://bonsai.localdomain` |
-| ComfyUI | `ainode-comfyui` | `ainode-comfyui:8188` | `http://comfyui.localdomain` |
-| Open WebUI | `ainode-openwebui` | `ainode-openwebui:8080` | `http://openwebui.localdomain` |
-| Strata (opt.) | `ainode-strata` | `ainode-strata:8080` | `http://strata.localdomain` |
-| Hindsight (opt.) | `ainode-hindsight` | `ainode-hindsight:8888` | `http://hindsight.localdomain` (basic auth + API key) |
-| Hindsight decider (opt.) | `ainode-hindsight-decider` | `ainode-hindsight-decider:8000` | none, by design |
+| Service | Profile | Container | Internal address | LAN name |
+|---|---|---|---|---|
+| Reverse proxy | *(always)* | `ainode-reverseproxy` | `ainode-reverseproxy:80`, `:443` | every name below |
+| SearXNG | `searxng` | `ainode-searxng` | `ainode-searxng:8080` | `http://searxng.localdomain` |
+| Crawl4AI | `crawl4ai` | `ainode-crawl4ai` | `ainode-crawl4ai:11235` | `http://crawl4ai.localdomain` |
+| Ollama | `ollama` | `ainode-ollama` | `ainode-ollama:11434` | `http://ollama.localdomain:11434` |
+| Bonsai 2 / Prism | `ollama` + `PRISM_ENABLE=1` | `ainode-ollama` | `ainode-ollama:8080` | `http://bonsai.localdomain` |
+| ComfyUI | `comfyui` | `ainode-comfyui` | `ainode-comfyui:8188` | `http://comfyui.localdomain` |
+| Open WebUI | `openwebui` | `ainode-openwebui` | `ainode-openwebui:8080` | `http://openwebui.localdomain` |
+| ChromaDB | `openwebui` | `ainode-chroma` | `ainode-chroma:8000` | none |
+| Kokoro | `kokoro` | `ainode-kokoro-fastapi` | `ainode-kokoro-fastapi:8880` | none |
+| Strata | `strata` | `ainode-strata` | `ainode-strata:8080` | `http://strata.localdomain` |
+| Hindsight | `hindsight` | `ainode-hindsight` | `ainode-hindsight:8888` | `http://hindsight.localdomain` (basic auth + API key) |
+| Hindsight decider | `hindsight-decider` | `ainode-hindsight-decider` | `ainode-hindsight-decider:8000` | none, by design |
 
-`chroma` and `kokoro-fastapi` are internal-only; reach them by container name on
+Only `reverseproxy` always runs; `docker compose config --services` is the fastest
+way to see what an installation actually has. `chroma` and `kokoro-fastapi` are
+internal-only; reach them by container name on
 `ainode-internal`. `hindsight` also publishes `127.0.0.1:8888` for the host
 (Hermes runs outside Docker and connects with `mode=local_external`). That port
 requires the same API key; it is not a bypass. The LAN vhost has HTTP basic auth
@@ -157,6 +186,17 @@ after accepting the certificate.
   API in requests; do not assume a model is installed.
 - Models live in `data/ollama`; shared model files are under
   `data/common/models` (mounted at `/models`).
+- **`keep_alive` is a session setting, not a cleanup habit.** Ollama's default is
+  5 minutes after the last request (`OLLAMA_KEEP_ALIVE` moves that for the whole
+  server), and `/api/chat` and `/api/generate` take a per-request override: `-1`
+  keeps the model loaded, `0` unloads it immediately, a duration string is a
+  compromise. An agent makes one request per step, so `keep_alive: 0` on every
+  request means a full weight load between every tool call — seconds each, and the
+  GGUF is read from disk again every time. Keep the model resident for the length of
+  a session and unload **once**, when the GPU is needed elsewhere:
+  `docker exec ainode-ollama ollama stop <model>`, or, from an agent's HTTP client,
+  `POST /api/generate` with `{"model": "<name>", "keep_alive": 0}` (no prompt, so it
+  only unloads). `GET /api/ps` lists what is resident and when it expires.
 
 ## Bonsai 2 / Prism — local OpenAI-compatible model
 
@@ -189,12 +229,43 @@ after accepting the certificate.
 
 - LAN URL: `http://comfyui.localdomain` — **basic auth is required**. Credentials
   are in `data/reverseproxy/htpasswd/.htpasswd`; never copy them into docs or
-  commits.
-- Internal API: `ainode-comfyui:8188` (no proxy auth inside the network).
-- API: `POST /prompt` with a workflow JSON, `GET /history/{prompt_id}`,
-  `GET /view?filename=...`, WebSocket `/ws?clientId=...`.
-- Models are shared from `data/common/models`; ComfyUI state and custom nodes are
-  under `data/comfyui/`.
+  commits. That file holds a hash, so you cannot recover the password from it: on
+  the host, use the container address below, or ask the human for the password.
+- API address: `ainode-comfyui:8188` from another container on `ainode-internal`;
+  from the host it is the container's bridge IP, which **changes when the service is
+  recreated**. Resolve it, never remember it:
+  `docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' ainode-comfyui`.
+  There is no published host port on purpose.
+- Hookup, in four steps:
+  1. `GET /system_stats` — is it up, and how much VRAM can it see.
+  2. `POST /prompt` with `{"prompt": <workflow>, "client_id": "agent"}`, where the
+     workflow is **API format** (a JSON object of nodes, each with `class_type`; the
+     UI's editor format is rejected).
+  3. Poll `GET /history/<prompt_id>` about once a second until it has an entry and
+     `status.completed` is true.
+  4. For each output, `GET /view?filename=<name>&subfolder=<dir>&type=output` and
+     write the bytes to disk.
+- Do not assume a model is installed. `GET /object_info/CheckpointLoaderSimple`
+  lists the checkpoints a loader will accept; `GET /object_info` is the whole node
+  catalog and is large. Models live in `data/common/models` (`checkpoints`,
+  `diffusion_models`, `vae`, `text_encoders`, `loras`, …); ComfyUI state and custom
+  nodes are under `data/comfyui/`.
+- **Start small.** A 2.1 GB SD 1.5 checkpoint at 512x512 and 12 steps is ~1.6 s warm
+  (6.6 s cold, loading the file) and holds ~2.3 GB of VRAM, so it fits next to a
+  loaded LLM. The larger checkpoints — FLUX-class diffusion models at ~11 GB, video
+  models — want most of the 16 GB and will evict whatever else is resident. Check
+  `vram_free` in `/system_stats` before submitting one, and read
+  `references/rocm-quants.md` in the `comfyui` skill before promising a checkpoint
+  will execute at all: GGUF K-quants, `fp8_scaled` and ConvRot int8 run here, NVFP4
+  and MXFP8 do not.
+- Unload deliberately rather than hoping: `POST /free` with
+  `{"unload_models": true, "free_memory": true}` on ComfyUI between a heavy job and
+  a chat session, and one explicit Ollama/Bonsai unload (see the Ollama section)
+  before queueing a model that wants the whole card.
+  `examples/openwebui/tools/native_image_gen_v2.py` does all three around a
+  generation. Never reach for `keep_alive: 0` as a per-request default instead: in
+  an agentic loop every tool call is its own request, so a zero keep-alive reloads
+  the weights from disk between steps.
 - A live ComfyUI session may have work in progress; do not restart it without
   asking.
 
@@ -223,13 +294,19 @@ after accepting the certificate.
   path); `GET /health` returns `{"status":"healthy","database":"connected",...}`
   and is the one route without the key.
 - LLM for extraction is entirely `.env`-driven (`AINODE_HINDSIGHT_LLM_PROVIDER`,
-  `_BASE_URL`, `_MODEL`, `_API_KEY`). Default: the Bonsai 2 router
-  (`ainode-ollama:8080`, model `bonsai2-27b-16k`), so nothing leaves the
-  machine. `opencode-go` + `deepseek-v4.1-flash` is the tested hosted
+  `_BASE_URL`, `_MODEL`, `_API_KEY`). Default: `qwen3.5-4b-hindsight` on Ollama
+  (`ainode-ollama:11434`, imported from `examples/ollama/`), so nothing leaves the
+  machine — which means the `ollama` profile has to be on, or `_BASE_URL` has to
+  point at a hosted endpoint. The ternary Bonsai 2 router (`ainode-ollama:8080`,
+  `bonsai2-27b-16k`) is the bigger alternative. `opencode-go` + `deepseek-v4.1-flash` is the tested hosted
   alternative (strict json_schema and `reasoning_effort=none` both work through
   that gateway; the provider adds its own `x-opencode-session` header).
-- A retain on the local 27B takes seconds to tens of seconds; consolidation runs
-  after it. `AINODE_HINDSIGHT_LOG_LEVEL=debug` when something looks stuck.
+- A retain returns as soon as the memory is accepted; the extraction and
+  consolidation run as background jobs. Measured on a bank of ~1,500 memories:
+  extraction median 20 s (p90 83 s), consolidation median 76 s (p90 405 s), a
+  recall 2.7-3.0 s. Which model runs each stage, and how to re-measure on your own
+  bank: [`docs/hindsight-memory-cost.md`](docs/hindsight-memory-cost.md).
+  `AINODE_HINDSIGHT_LOG_LEVEL=debug` when something looks stuck.
 - `AINODE_HINDSIGHT_OBSERVATIONS` must stay `true`: the Hermes plugin recalls the
   consolidated observation layer only, so with consolidation off every query answers
   "No relevant memories found" while `stats` shows the facts are there.
@@ -300,12 +377,17 @@ curl -s -o /dev/null -w 'hindsight, wrong key:      %{http_code}\n' http://127.0
 KEY=$(grep '^AINODE_HINDSIGHT_API_KEY=' .env | cut -d= -f2-)
 curl -s -o /dev/null -w 'hindsight, with key:     %{http_code}\n' \
      -H "Authorization: Bearer $KEY" http://127.0.0.1:8888/v1/default/banks/hermes/stats
+curl -s -H "Authorization: Bearer $KEY" \
+     'http://127.0.0.1:8888/v1/default/banks/hermes/llm-requests?limit=3' | head -c 400
 ```
 
 Expected: `check-compose.sh` prints "matches the golden config"; `config --services`
-lists the core four plus whatever the profiles add; `render-config.sh --check` prints
+lists the proxy plus whatever the profiles add; `render-config.sh --check` prints
 "vhosts are up to date"; SearXNG and Ollama
 return JSON; Crawl4AI returns
 `{"status":"ok",...}`; Bonsai returns a model list; ComfyUI returns `401` without
 basic auth (that is the auth gate working); Hindsight returns `401` without basic
-auth and `401` on the loopback route without the bearer, then `200` with it.
+auth and `401` on the loopback route without the bearer, then `200` with it, and
+`/llm-requests` returns one page of the model-call log — an empty list there means
+the memory service has never successfully reached an extraction model, whatever
+`/health` says.

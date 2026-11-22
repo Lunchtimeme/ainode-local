@@ -80,6 +80,9 @@ services:
   # ============================================================================
   chroma:
     <<: *common
+    # ChromaDB has exactly one consumer, Open WebUI, so it rides that profile:
+    # enabling `openwebui` brings the UI and its vector store together.
+    profiles: ["openwebui"]
     build:
       context: .
       dockerfile: ./docker/chroma/Dockerfile
@@ -202,6 +205,11 @@ services:
   # ============================================================================
   ollama:
     <<: *common-render
+    # Local model host: Ollama plus the PrismML router for the ternary Bonsai
+    # pack, both in this one container. A profile rather than a core service,
+    # because an agent that only needs search and extraction should not pull
+    # 16 GB of GPU runtime for it.
+    profiles: ["ollama"]
     build:
       context: .
       dockerfile: ./docker/ollama/Dockerfile
@@ -249,6 +257,9 @@ services:
   # ============================================================================
   openwebui:
     <<: *common-render
+    # Chat UI. Optional like everything except the proxy: it talks to any
+    # OpenAI-compatible endpoint, local (the `ollama` profile) or hosted.
+    profiles: ["openwebui"]
     build:
       context: .
       dockerfile: ./docker/openwebui/Dockerfile
@@ -398,7 +409,7 @@ services:
   # ============================================================================
   # Hindsight - agent memory service (retain / recall / reflect)
   # ============================================================================
-  # Optional. CPU only on purpose: the embedder (112M) and reranker (114M) are
+  # Optional. CPU only on purpose: the embedder (33M) and reranker (114M) are
   # small in-process CPU models and the store is an embedded PostgreSQL (pg0).
   # It never opens /dev/kfd, so it must not inherit *common-render: running it
   # on a ROCm base image would add several GB for nothing.
@@ -407,8 +418,9 @@ services:
   # built, like searxng. The image is pinned: the bank is a database, and a
   # routine `pull` must not swap it for an untested upstream release. The only
   # model it needs is the LLM that extracts facts; AINODE_HINDSIGHT_LLM_* in
-  # .env chooses it (default: the Bonsai 2 router in this stack, which keeps
-  # memory text on this machine; any OpenAI-compatible endpoint works).
+  # .env chooses it (default: qwen3.5-4b-hindsight on Ollama, imported from
+  # examples/ollama/; the ternary Bonsai 2 27B is the bigger alternative, and any
+  # OpenAI-compatible endpoint works).
   #
   # Authentication is two independent layers:
   #   * Hindsight's own API key below (API clients send a bearer token), and
@@ -455,8 +467,8 @@ services:
       # request for those runtimes. The full list is in the image: the process
       # prints "Must be one of: ..." and exits if this value is wrong.
       - HINDSIGHT_API_LLM_PROVIDER=${AINODE_HINDSIGHT_LLM_PROVIDER:-openai}
-      - HINDSIGHT_API_LLM_BASE_URL=${AINODE_HINDSIGHT_LLM_BASE_URL:-http://${AINODE_PREFIX:-ainode}-ollama:8080/v1}
-      - HINDSIGHT_API_LLM_MODEL=${AINODE_HINDSIGHT_LLM_MODEL:-bonsai2-27b-16k}
+      - HINDSIGHT_API_LLM_BASE_URL=${AINODE_HINDSIGHT_LLM_BASE_URL:-http://${AINODE_PREFIX:-ainode}-ollama:11434/v1}
+      - HINDSIGHT_API_LLM_MODEL=${AINODE_HINDSIGHT_LLM_MODEL:-qwen3.5-4b-hindsight}
       # A keyless local server still runs as the "openai" shape, which the API
       # refuses without a key, so a placeholder is the default.
       - HINDSIGHT_API_LLM_API_KEY=${AINODE_HINDSIGHT_LLM_API_KEY:-not-needed}
@@ -586,10 +598,14 @@ services:
     container_name: ${AINODE_PREFIX:-ainode}-reverseproxy
     hostname: ${AINODE_PREFIX:-ainode}-reverseproxy
     depends_on:
-      ollama:    { condition: service_started }
-      openwebui: { condition: service_started }
-      # comfyui is optional from here on: with its profile disabled compose
-      # would abort with "depends on undefined service" if this were required.
+      # Every backend below is profile-gated, so every dependency is optional:
+      # with a profile disabled compose would otherwise abort with "depends on
+      # undefined service". The proxy is the only service that always starts,
+      # and its vhosts resolve upstreams lazily (resolver + a variable in
+      # proxy_pass), so a missing backend answers 502 at request time instead of
+      # keeping nginx from starting at all.
+      ollama:    { condition: service_started, required: false }
+      openwebui: { condition: service_started, required: false }
       comfyui:   { condition: service_started, required: false }
     networks:
       - ainode-internal

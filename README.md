@@ -1,35 +1,48 @@
-# AINode (ROCm)
+# ainode-local
 
-> **About this fork**
-> This is a fork of [legal-hkr/ainode-rocm](https://github.com/legal-hkr/ainode-rocm), retargeted for AMD RDNA4 GPUs (tested on RX 9070 XT). The original project targets RDNA3 (RX 7900 XTX / gfx1100); this fork selects the ComfyUI PyTorch ROCm wheel for the GPU you configure (`AINODE_GPU_ARCH`), adds a SearXNG metasearch service for Open WebUI web search and a Crawl4AI extraction API for agents. ComfyUI is pinned to a tested upstream release (see `AINODE_COMFYUI_REF`), and the stack can optionally serve the ternary Bonsai 2 27B model through the PrismML llama.cpp fork alongside Ollama.
+> **What this is**
+> A local AI stack in Docker Compose: one nginx proxy in front of services you opt into — local models, a chat UI, image generation, text-to-speech, web search, page extraction and agent memory. Nothing is installed until you name it in `COMPOSE_PROFILES`, and the proxy is the only container that always runs. Search, extraction and memory are CPU-only containers that run on any Linux box; only the GPU services care what card you have.
+>
+> **Where it comes from**
+> A fork of [legal-hkr/ainode-rocm](https://github.com/legal-hkr/ainode-rocm), which hard-codes RDNA3 (RX 7900 XTX, `gfx1100`). This fork selects the ComfyUI PyTorch ROCm wheel for whatever `AINODE_GPU_ARCH` names — `gfx1201` by default, `gfx1100`, `gfx1030` and others work the same way — and adds SearXNG, Crawl4AI, Hindsight with its CPU decider, a per-service profile split, and explicit pins for every upstream ref (`AINODE_COMFYUI_REF` and friends). ROCm is what it is built and tested on (RDNA4, RX 9070 XT), not a hard requirement of the whole stack.
 
 ## Description
 
-A self-contained privacy-focused AI stack for interacting with LLMs and Stable Diffusion, leveraging AMD's ROCm toolkit.
+A self-hosted stack for local models, generated images, web search, page extraction and agent memory: one nginx reverse proxy in front, every service a profile you opt into. Built and tested on AMD ROCm (RDNA4, and selectable through `AINODE_GPU_ARCH`); the CPU services run anywhere Docker does.
 
 ## Highlights
 
 A privacy-focused approach is implemented as follows:
 
 *   Telemetry across all components is disabled.
-*   Only the primary instance of Open WebUI is authorized to persistently store generated text and images. These can be located within the `data/openwebui/data` directory.
+*   Two services persist by design: Open WebUI keeps generated text and images in `data/openwebui/data`, and Hindsight keeps its memory bank in `data/hindsight`.
 *   The amnesic approach utilizes `tmpfs` for mounting input, output, and cache directories. This configuration necessitates periodic container restarts to prevent excessive RAM consumption.
 *   Every host-specific value lives in `.env`, and optional services are Docker Compose *profiles*: an installation only builds and runs what it asks for.
 
+## Supercharging a hosted agent
+
+If you already pay for a cloud agent — Claude Code, Codex, Hermes, or anything else that can call HTTP — you can keep its model and give it the three things a subscription sells separately: web search, page extraction, and memory across sessions. Install this stack with only that in mind:
+
+```ini
+COMPOSE_PROFILES=searxng,crawl4ai,hindsight,hindsight-decider
+```
+
+That is a metasearch API with no key and no quota, a headless browser that turns a URL into Markdown, and a memory service the agent writes to and reads from, all behind one reverse proxy on `*.localdomain`. The search index, the browser and the memory database are yours, and the stack calls no model vendor on its own — the fact extractor is local by default and `.env` is the only thing that can point it elsewhere; what your agent then puts into its cloud context is still up to the agent. It is also a small install: search and extraction are 8.6 GB of images with no GPU and no model, the two memory services add 6 GB, and every service here is opt-in. Memory needs an extraction model too — the stack imports a 4B one from [examples/ollama/](examples/ollama/) (3.1 GB) or points `.env` at the ternary Bonsai 2 27B. Point the agent at [AGENTS.md](AGENTS.md) and it has the endpoints, the auth and the request shapes — including the one switch the decider needs (`AINODE_HINDSIGHT_DECISION_PROVIDER=hindsight`), without which it runs but is never called.
+
 ## Components
 
-This repository contains Docker configuration files for setting up the following components:
+Each component is a Docker Compose profile; the proxy is the only service that always runs. Configuration is provided for:
 
-*   **Open WebUI:** A versatile web interface for interacting with various AI models.
-*   **Ollama:** A backend for Large Language Models (LLMs), providing a simple and efficient way to run and manage models.
+*   **Open WebUI (profile `openwebui`):** A versatile web interface for interacting with various AI models, local or hosted. Brings its vector store with it.
+*   **Ollama (profile `ollama`):** A backend for Large Language Models (LLMs), providing a simple and efficient way to run and manage models. Also hosts the PrismML router when Bonsai is installed.
 *   **Bonsai 2 (optional):** A ternary 27B model served by the PrismML llama.cpp fork, running alongside Ollama on port `8080`. Only active when the binaries and weights are installed; setup is in [AGENTS.md](AGENTS.md).
 *   **ComfyUI (optional profile):** A node-based UI for Stable Diffusion, allowing for complex workflows and customization.
-*   **ChromaDB:** A vector database for storing and retrieving embeddings, enabling efficient retrieval-augmented generation (RAG).
+*   **ChromaDB (profile `openwebui`):** A vector database for storing and retrieving embeddings, enabling efficient retrieval-augmented generation (RAG). Open WebUI is its only consumer, so it is part of that profile rather than a service you enable by itself.
 *   **Kokoro FastAPI (optional profile):** A backend for Text-to-Speech (TTS), providing high-quality voice generation.
 *   **SearXNG (optional profile):** A metasearch engine that aggregates results from multiple search engines, used as a web search backend for Open WebUI.
 *   **Crawl4AI (optional profile):** A self-hosted web extraction API for agents, exposed at `crawl4ai.localdomain`.
 *   **Strata (optional profile):** An alternative local model server with OpenAI- and Anthropic-compatible endpoints. Off by default; enable with the `strata` profile.
-*   **Hindsight (optional profile):** An agent memory service (retain / recall / reflect) backed by an embedded PostgreSQL. CPU only, so it needs no GPU; the LLM that extracts facts is chosen entirely from `.env` and defaults to the Bonsai 2 router in this stack. Exposed at `hindsight.localdomain` behind HTTP basic auth and its own API key, so the bank can stay LAN-reachable.
+*   **Hindsight (optional profile):** An agent memory service (retain / recall / reflect) backed by an embedded PostgreSQL. CPU only, so it needs no GPU; the LLM that extracts facts is chosen entirely from `.env` and defaults to Qwen3.5-4B on Ollama, imported once from `examples/ollama/`. Exposed at `hindsight.localdomain` behind HTTP basic auth and its own API key, so the bank can stay LAN-reachable.
 *   **Hindsight decider (optional, `hindsight-decider` profile):** A 0.8B model that answers typed yes/no, choice and score questions about a memory in one forward pass, replacing a share of the memory service's LLM calls. CPU only, internal network only, off by default.
 *   **Nginx:** A reverse proxy server, managing incoming requests and routing them to the appropriate backend services.
 
@@ -40,9 +53,11 @@ The repository is organized as follows:
 *   `docker` - Contains Dockerfiles for all stack components.
 *   `docker/llamacpp` - Startup script and router preset for the optional Bonsai 2 server (`start.sh`, `models.ini`). The PrismML binaries are downloaded by the user and ignored by git.
 *   `scripts` - Host-side helpers: `render-config.sh` (nginx vhosts), `set-basic-auth.sh` (basic auth users), `build-base.sh` (base image with your UID), `check-compose.sh` (regression test).
-*   `examples` - Versioned templates. `examples/reverseproxy/*` are the *source* of the generated vhosts; `examples/searxng/` and `examples/crawl4ai/` hold the runtime config files you copy into `data/`.
+*   `examples` - Versioned templates. `examples/reverseproxy/*` are the *source* of the generated vhosts; `examples/searxng/` and `examples/crawl4ai/` hold the runtime config files you copy into `data/`; `examples/ollama/` holds importable Modelfiles.
+*   `docs` - Longer-form notes that would drown the README; currently [docs/hindsight-memory-cost.md](docs/hindsight-memory-cost.md), the models and measured wall clock of the memory service.
 *   `tests` - Golden configuration for `scripts/check-compose.sh`.
-*   `AGENTS.md` - Service access details and conventions for agents.
+*   `AGENTS.md` - Service access details and conventions for agents, including the hookup for each agent-facing service.
+*   `llms.txt` - A one-page map for an agent that has just discovered the repository.
 *   `UPGRADING.md` - How to update an existing installation without losing data.
 *   `compose.yml` - Docker Compose configuration; every host-specific value comes from `.env`.
 *   `.env.example` - Documented list of every variable, with the defaults.
@@ -54,7 +69,7 @@ The repository is organized as follows:
 *   **BuildKit**, i.e. the `docker buildx` plugin (`docker buildx version`). The Dockerfiles use cache mounts so repeated builds do not re-download packages. On Arch: `sudo pacman -S docker-buildx`.
 *   **gettext**, which provides `envsubst` (`command -v envsubst`). `scripts/render-config.sh` needs it. On Arch: `sudo pacman -S gettext`; Debian/Ubuntu: `gettext-base`; Fedora: `gettext`.
 *   **git**, `curl`, and `openssl`.
-*   Disk: roughly **45 GB free** for the minimal stack and **110 GB** for every optional service. Images are built locally, so plan for the build cache too.
+*   Disk: **3 GB** for the proxy alone, **12 GB** for a search-and-extract sidecar, **55 GB** for the full GPU stack — before model weights. Weights are separate, live in `data/`, and are your choice (a 4B GGUF is 3.1 GB, a ternary 27B 7.2 GB, a diffusion model 5-12 GB). Some images are built locally, so plan for the build cache too.
 *   Your user in the `docker` group (so the compose commands work without sudo).
 
 Podman is **not** supported: the helper scripts call `docker exec` by default. If you want to experiment, set `AINODE_DOCKER=podman`, but expect rough edges.
@@ -63,23 +78,35 @@ Podman is **not** supported: the helper scripts call `docker exec` by default. I
 
 ### Before you start
 
-The first build is the expensive part, and it is a download. To give an idea, on the optional services:
+The first build is the expensive part, and it is a download. Per service, measured on a reference install:
 
-| Profile | Built or pulled | Size |
-|---|---|---|
-| `searxng` | pulled | 0.4 GB |
-| `crawl4ai` | pulled | 8 GB |
-| `comfyui` | built | 24 GB (`~13 GB` downloaded) |
-| `kokoro` | built | 7.3 GB |
-| `strata` | pulled | ~3 GB, plus the model |
-| `hindsight` | pulled | 1.1 GB download, 4.1 GB on disk |
-| `hindsight-decider` | built | 1.7 GB, plus 1.5 GiB of weights on first start |
+| Profile | Services | Built or pulled | Image size |
+|---|---|---|---|
+| *(always)* | `reverseproxy` | built | 0.6 GB, plus a 2.5 GB base image built once |
+| `ollama` | `ollama` + PrismML router | built | 16 GB |
+| `openwebui` | `openwebui` + `chroma` | built | 21 GB + 2.6 GB |
+| `searxng` | `searxng` | pulled | 0.4 GB |
+| `crawl4ai` | `crawl4ai` | pulled | 8.2 GB |
+| `hindsight` | `hindsight` | pulled | 4.1 GB (1.1 GB download) |
+| `hindsight-decider` | `hindsight-decider` | built | 1.7 GB + 1.5 GiB of weights on first start |
+| `comfyui` | `comfyui` | built | 24 GB (`~13 GB` downloaded) |
+| `kokoro` | `kokoro-fastapi` | built | 7.3 GB |
+| `strata` | `strata` | pulled | ~3 GB, plus the model |
 
-That is why `.env.example` starts with only `searxng,crawl4ai`: it gets you a working stack quickly, and you can add the GPU-heavy services later by editing one line.
+Sizes are the image on disk, measured on a reference install; weights are not in them. What that means per use case:
+
+| You want | `COMPOSE_PROFILES` | Images | Weights |
+|---|---|---|---|
+| an agent that can search and read pages | `searxng,crawl4ai` | 12 GB | none |
+| …and memory across sessions | `searxng,crawl4ai,hindsight,hindsight-decider` | 18 GB | 3.1 GB extractor + 1.5 GiB decider |
+| a chat UI against a hosted model | `openwebui` | 27 GB | none |
+| the full local stack | `ollama,openwebui,searxng,crawl4ai,hindsight` | 55 GB | whatever you download |
+
+That is why `.env.example` starts with only `searxng,crawl4ai`: it reaches a working sidecar in one pull, and every GPU-heavy service is one line away.
 
 1.  **Clone the repository:**
     ```bash
-    git clone https://github.com/Lunchtimeme/ainode-rocm-rdna4.git ainode
+    git clone https://github.com/Lunchtimeme/ainode-local.git ainode
     cd ainode
     ```
 
@@ -117,7 +144,7 @@ That is why `.env.example` starts with only `searxng,crawl4ai`: it gets you a wo
     `init-env.sh` creates `.env` from the example, locks it down, and generates `CRAWL4AI_API_TOKEN`, `SEARXNG_SECRET` and `AINODE_HINDSIGHT_API_KEY`. The first two are needed by the default profiles: Crawl4AI authenticates to the proxy with its token, and SearXNG signs its session cookies with the secret - the example settings file only holds a placeholder. The Hindsight key only matters when its profile is on, but generating it up front makes that a one-line change; the container refuses to start without it. `scripts/render-config.sh` refuses to run while any enabled profile's secret is empty, so you cannot get a half-working stack by accident. Then check three things:
 
     * **Host id.** `AINODE_USER_UID` is your `id -u`; it is compiled into the images, so set it before the first build. The GPU group ids (`getent group render`, `getent group video`, third field) are applied at container start, so a wrong value costs a restart, not a rebuild.
-    * **`COMPOSE_PROFILES`** - which services this machine runs. Always on: `ollama`, `openwebui`, `chroma`, `reverseproxy`. Optional: `comfyui`, `kokoro`, `searxng`, `crawl4ai`, `strata`, `hindsight`, `hindsight-decider`. A service whose profile is not listed is neither built nor started.
+    * **`COMPOSE_PROFILES`** - which services this machine runs. Always on: `reverseproxy`. Optional: `ollama`, `openwebui` (which brings `chroma`), `comfyui`, `kokoro`, `searxng`, `crawl4ai`, `strata`, `hindsight`, `hindsight-decider`. A service whose profile is not listed is neither built, nor pulled, nor started.
     * **`AINODE_GPU_ARCH`** if your card is not an RX 9070 XT: `gfx1100` for RX 7900 series, `gfx1201` for RX 9070.
 
     `WEBUI_SECRET_KEY` can stay empty; Open WebUI then generates and stores its own. Bonsai 2 is optional: extract the PrismML build into `docker/llamacpp/`, put the GGUF weights in `data/common/models/bonsai/`, and register them in `docker/llamacpp/models.ini`; see [AGENTS.md](AGENTS.md). Set `PRISM_ENABLE=0` to skip the second server entirely.
@@ -174,7 +201,7 @@ That is why `.env.example` starts with only `searxng,crawl4ai`: it gets you a wo
 
 Optional Bonsai 2 setup (PrismML binaries, weights, `models.ini`, Open WebUI connection) is documented in [AGENTS.md](AGENTS.md); the stack runs with Ollama alone if you skip Bonsai.
 
-For VRAM management, `examples/openwebui/tools/native_image_gen_v2.py` can be imported through **Workspace → Tools** in Open WebUI; it unloads Ollama, Bonsai and ComfyUI models before and after image generation.
+For VRAM management, `examples/openwebui/tools/native_image_gen_v2.py` can be imported through **Workspace → Tools** in Open WebUI; it unloads Ollama, Bonsai and ComfyUI models before and after image generation. That tool is the right place for an unload, and the same rule applies to an agent: **do not set `keep_alive: 0` per request to keep VRAM free.** An agent makes one request per step, so a zero keep-alive reloads the weights from disk between tool calls; leave Ollama's default (5 minutes) or send a longer `keep_alive` while a session runs, and free the seat once with `docker exec ainode-ollama ollama stop <model>` when the GPU is needed for something else.
 
 ## Turning services on and off
 
@@ -223,6 +250,15 @@ separate for the same reason it cannot use the anchor: the vendor's server needs
 COMPOSE_PROFILES=searxng,crawl4ai,hindsight,hindsight-decider
 AINODE_HINDSIGHT_DECISION_PROVIDER=hindsight
 
+docker compose up -d ollama                  # the extractor runs here
+# once: fetch the extraction model and import it into Ollama (3.14 GB)
+hf download unsloth/Qwen3.5-4B-GGUF Qwen3.5-4B-Q5_K_M.gguf \
+   --local-dir data/common/models/LLM/qwen3.5-4b
+cp examples/ollama/qwen3.5-4b-hindsight.Modelfile \
+   data/common/models/LLM/qwen3.5-4b/Modelfile
+docker exec ainode-ollama sh -lc \
+  'cd /models/LLM/qwen3.5-4b && ollama create qwen3.5-4b-hindsight -f Modelfile'
+
 scripts/set-basic-auth.sh --user hindsight   # LAN password for the vhost
 scripts/render-config.sh                     # adds the hindsight.localdomain vhost
 docker compose up -d hindsight hindsight-decider
@@ -238,11 +274,13 @@ browser only needs the password; Hermes runs on the host and uses the loopback
 port with the key. The vhost is not generated until both exist.
 
 The LLM that extracts facts is entirely `.env`-driven (`AINODE_HINDSIGHT_LLM_*`):
-the default is Bonsai 2 at 16k, because peak consolidation prompt is ~6.5k
-tokens and memory text then never leaves the machine. That default is a real
-dependency: if the Bonsai router is not running (no PrismML binaries, or
-`PRISM_ENABLE=0`), Hindsight still starts and `/health` is green, but extraction
-fails. Prove the LLM path, not just the database, by posting a short text to the
+the default is `qwen3.5-4b-hindsight`, a 4B model on Ollama imported from
+[`examples/ollama/`](examples/ollama/), so memory text never leaves the machine.
+Consolidation prompts run 11-14k tokens, which is why that Modelfile asks for a
+32k window; the ternary Bonsai 2 27B (`bonsai2-27b-16k`, 7.2 GB, needs the
+PrismML binaries from `docker/llamacpp`) is the bigger alternative. Either default
+is a real dependency: if the named model is not there, Hindsight still starts and
+`/health` is green, but extraction fails. Prove the LLM path, not just the database, by posting a short text to the
 no-persistence preview endpoint:
 ```bash
 KEY=$(grep '^AINODE_HINDSIGHT_API_KEY=' .env | cut -d= -f2-)
@@ -266,7 +304,7 @@ provider to `typesafe`, point the base URL at `https://opencode.ai/inference/sys
 and the model at `jev-1.13-free` to use OpenCode's free System One endpoint instead of
 the local container (`.env.example` has the full block).
 
-Endpoints, settings and the bf16 measurements: [AGENTS.md](AGENTS.md).
+Endpoints, settings and the bf16 measurements: [AGENTS.md](AGENTS.md). Which model runs each memory stage and how long a memory actually takes to be processed: [docs/hindsight-memory-cost.md](docs/hindsight-memory-cost.md).
 
 ## Updating an existing installation
 

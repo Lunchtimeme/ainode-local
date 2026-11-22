@@ -1,0 +1,39 @@
+# Qwen3.5 4B Instruct — Q5_K_M — fact extraction and consolidation for Hindsight
+#
+# Importable as-is inside the stack: `FROM` is the container path, because
+# `ollama create` runs in the ainode-ollama container, where data/common/models is
+# mounted at /models. Copy this file into the model's directory first:
+#
+#   data/common/models/LLM/qwen3.5-4b/Modelfile   (next to the .gguf)
+#   docker exec ainode-ollama sh -lc \
+#     'cd /models/LLM/qwen3.5-4b && ollama create qwen3.5-4b-hindsight -f Modelfile'
+#
+# Source: unsloth/Qwen3.5-4B-GGUF  ->  Qwen3.5-4B-Q5_K_M.gguf
+# Size: 3.14 GB (2.93 GiB), 5-bit. Arch qwen3_5, hybrid attention:
+#   32 layers, only every 4th is full attention (8 layers keep a KV cache),
+#   4 KV heads x 256 dim = 32 KiB/token f16, 16 KiB at q8_0.
+#   At 32k context the f16 cache is ~1 GiB (0.5 GiB at q8_0), and the loaded seat
+#   measures ~4.1 GiB of VRAM: 3.14 GB of weights plus that cache. It can share the
+#   card with a browser or ComfyUI.
+#
+# Why this instead of the ternary 27B: decode is bandwidth-bound, and 3.14 GB of
+# 5-bit weights beats 7.2 GB of 1.6-bit weights on both speed and schema following.
+# Reference on the same GPU: Bonsai 27B PQ2 = 49 tok/s decode, 1131 tok/s prefill.
+#
+# Measured behaviour for this seat is in docs/hindsight-memory-cost.md.
+
+FROM /models/LLM/qwen3.5-4b/Qwen3.5-4B-Q5_K_M.gguf
+
+# 32k, because consolidation prompts run 11k-14k tokens and a 16k preset leaves no
+# headroom in the window for the reply.
+PARAMETER num_ctx 32768
+PARAMETER num_predict -1
+
+# Greedy for extraction: the task is schema filling, not writing.
+PARAMETER temperature 0.0
+PARAMETER top_p 1.0
+PARAMETER top_k 20
+PARAMETER min_p 0.0
+
+# Keep replies short; the caller wants JSON, not prose.
+PARAMETER repeat_penalty 1.0
