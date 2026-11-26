@@ -31,7 +31,7 @@ that is not this machine. Everything cheap has been done.
 - [x] Hindsight LLM/decider providers are `.env`-driven; a hosted backend is a
       four-line change, tested against OpenCode Go (`deepseek-v4.1-flash`) and
       Jev 1.13 Free on the System One endpoint.
-- [x] Pin `hindsight` to `1.2.1` (the bank is a database) and SearXNG to the
+- [x] Pin `hindsight` to a release (the bank is a database); now `1.3.0` and SearXNG to the
       digest behind the running image (`2026.11.12-de722ab1b`).
 - [x] Kokoro CPU cleanup: the dead ROCm torch layer is gone, `uv sync --extra
       cpu` installs the CPU wheel, and `rocm-core` + the GPU device anchor stay

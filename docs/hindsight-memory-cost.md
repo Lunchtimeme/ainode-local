@@ -29,7 +29,9 @@ table below), which leaves no headroom in a 16k window for the reply — and dec
 bandwidth-bound, so 3 GB of 5-bit weights answers faster than 7 GB of 1.6-bit ones.
 The alternative is the ternary Bonsai 2 27B router at 16k (`bonsai2-27b-16k`, 7.2 GB):
 more weight for harder merges, slower on every row below, and less VRAM left for
-ComfyUI. Both keep memory text on the machine, and one `.env` block switches between
+ComfyUI. Its successor `bonsai25-27b-32k` (6.2 GB) is the current preset and decodes
+faster, but these rows were measured on the 2 and are kept as the honest baseline;
+on the consolidation prompt the 2.5 took 23.5 s against the 4B's 17.2 s. Both keep memory text on the machine, and one `.env` block switches between
 them.
 
 ## The wait, end to end
@@ -111,7 +113,7 @@ HS_DECIDE_MAX_REQUEST_TOKENS=7168     # must equal the client's limit
 The entrypoint fetches the 1.5 GiB of weights once into `data/decider/`, so a
 recreate never re-downloads them. What *can* be a Modelfile is the extraction model:
 `examples/ollama/` holds one for Qwen3.5-4B, and `docker/llamacpp/models.ini` is the
-equivalent for the ternary Bonsai 2 router.
+equivalent for the ternary Bonsai router.
 
 ## Measuring your own bank
 

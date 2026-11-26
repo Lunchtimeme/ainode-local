@@ -139,6 +139,25 @@ never published.
 `docker compose up -d` is safe: it leaves containers alone when nothing about
 them changed, and your `data/` is never touched.
 
+### Hindsight upgrades migrate the bank in place
+
+`hindsight` is the one pinned image whose state is a database, so a routine
+`docker compose pull` moves it to a new schema. Back it up before the first start
+on a new tag, and know the way back:
+
+```bash
+cp -a data/hindsight data/hindsight.pre-<new-tag>     # 200-300 MB, seconds
+docker compose pull hindsight && docker compose up -d --no-deps hindsight
+```
+
+The migrations run at startup and keep the bank (1.2.1 -> 1.3.0 was verified on a
+3,657-node bank with `pending_consolidation` and `failed_consolidation` both 0
+afterwards). Rolling back means restoring that directory **and** pinning the old
+`AINODE_HINDSIGHT_TAG`, because the old image cannot read a newer schema.
+`AINODE_HINDSIGHT_OBSERVATIONS` no longer exists in this repository: observations
+are on by default in the image, so a leftover line in an older `.env` is ignored
+rather than an error.
+
 ---
 
 ## Profile split: `ollama`, `openwebui` and `chroma` became opt-in

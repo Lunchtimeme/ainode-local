@@ -1,8 +1,8 @@
 #!/bin/sh
 # ==============================================================================
-# Ollama + Bonsai 2 startup script
+# Ollama + Bonsai 2.5 startup script
 # ==============================================================================
-# Starts the optional Bonsai 2 router in the background and keeps Ollama in the
+# Starts the optional Bonsai 2.5 router in the background and keeps Ollama in the
 # foreground as PID 1.
 #
 # The Bonsai server is skipped cleanly (Ollama still starts) when:

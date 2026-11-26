@@ -117,7 +117,7 @@ House rules:
 | SearXNG | `searxng` | `ainode-searxng` | `ainode-searxng:8080` | `http://searxng.localdomain` |
 | Crawl4AI | `crawl4ai` | `ainode-crawl4ai` | `ainode-crawl4ai:11235` | `http://crawl4ai.localdomain` |
 | Ollama | `ollama` | `ainode-ollama` | `ainode-ollama:11434` | `http://ollama.localdomain:11434` |
-| Bonsai 2 / Prism | `ollama` + `PRISM_ENABLE=1` | `ainode-ollama` | `ainode-ollama:8080` | `http://bonsai.localdomain` |
+| Bonsai 2.5 / Prism | `ollama` + `PRISM_ENABLE=1` | `ainode-ollama` | `ainode-ollama:8080` | `http://bonsai.localdomain` |
 | ComfyUI | `comfyui` | `ainode-comfyui` | `ainode-comfyui:8188` | `http://comfyui.localdomain` |
 | Open WebUI | `openwebui` | `ainode-openwebui` | `ainode-openwebui:8080` | `http://openwebui.localdomain` |
 | ChromaDB | `openwebui` | `ainode-chroma` | `ainode-chroma:8000` | none |
@@ -202,24 +202,47 @@ after accepting the certificate.
   `POST /api/generate` with `{"model": "<name>", "keep_alive": 0}` (no prompt, so it
   only unloads). `GET /api/ps` lists what is resident and when it expires.
 
-## Bonsai 2 / Prism — local OpenAI-compatible model
+## Bonsai 2.5 / Prism — local OpenAI-compatible model
 
 - Endpoint: `http://bonsai.localdomain/v1` (OpenAI-compatible), also reachable as
   `ainode-ollama:8080/v1` inside the stack.
-- Model id: `bonsai2-27b-heretic` (see `docker/llamacpp/models.ini`). It is a
-  router preset: the model is **not** loaded at startup, loads on the first
-  request, and unloads after 120 s idle to share the GPU with Ollama and ComfyUI.
+- Model ids are router presets in `docker/llamacpp/models.ini`:
+  `bonsai25-27b` (32k), `bonsai25-27b-16k`, `bonsai25-27b-64k`,
+  `bonsai25-27b-64k-nomtp` (drafting off) and `bonsai25-27b-uncensored` (base
+  weights plus AtomicChat's abliteration LoRA at scale 1.25). `bonsai2-27b-heretic`
+  and `bonsai2-27b-16k` stay as the Bonsai 2 rollback. It is a router: the model
+  is **not** loaded at startup, loads on the first request, and unloads after
+  120 s idle to share the GPU with Ollama and ComfyUI.
+- Weights: `Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf` (6.2 GB) - the `PTQ1_0`
+  packing with the built-in MTP draft head. `PTQ1_0` and `PQ2_0` run only on the
+  PrismML fork; stock llama.cpp and Ollama only read the `Q2_0` pack (7.9 GB).
+- MTP (speculative decoding with the model's own draft layer) is on in the
+  presets that declare `spec-type = draft-mtp`: 2 drafts, p-min 0.1, backend
+  sampling. Measured here on the RX 9070 XT: 56 tok/s plain, 64 tok/s prose and
+  91 tok/s code. Three drafts are *slower* than plain on this card. Drafting
+  costs 10-20% of prefill, which is what `-64k-nomtp` is for.
+- The router holds one model at a time on a 16 GB card. Requesting a second
+  preset while one is resident fails with `failed to allocate compute pp
+  buffers`; wait for the 120 s idle unload before switching.
 - Inspect status and list models: `curl -s http://bonsai.localdomain/v1/models`
-  (`status.value` reports `loaded`/`unloaded`).
+  (`status.value` reports `loaded`/`sleeping`/`unloaded`).
 - Chat example: `POST /v1/chat/completions` with
-  `{"model":"bonsai2-27b-heretic","messages":[...]}`.
+  `{"model":"bonsai25-27b","messages":[...]}`.
 - Binaries and the router preset live in `docker/llamacpp/` (mounted at
-  `/opt/prism`). Start script: `docker/llamacpp/start.sh`.
+  `/opt/prism`). Start script: `docker/llamacpp/start.sh`; it launches the
+  newest extracted `llama-prism-*` build by name, currently `b12178`, which is
+  the build that carries the Bonsai 2.5 MTP head (anything older than `b12128`
+  will not draft).
 - Setup: extract a PrismML Linux x86_64 build into `docker/llamacpp/` (gitignored);
-  put the GGUF pack and optional `mmproj` projector in
+  put the GGUF pack, the optional `mmproj` projector and any LoRA in
   `data/common/models/bonsai/`; register them in `docker/llamacpp/models.ini` as a
-  `[section]` (`model = /models/bonsai/<pack>.gguf`, optional `mmproj`). The section
-  name is the model id. Apply with `docker compose restart ollama`.
+  `[section]` (`model = /models/bonsai/<pack>.gguf`, optional `mmproj`,
+  `lora-scaled = <file>:<scale>`). The section name is the model id.
+- Apply preset changes with `docker compose restart ollama`. To restart only the
+  router (keeps Ollama and its resident model alive):
+  `docker exec ainode-ollama pkill -f 'llama-server --models-preset'` and then
+  re-run the `LD_LIBRARY_PATH=... llama-server --models-preset ...` line from
+  `start.sh` with `docker exec -d`.
 - Open WebUI: Admin Panel -> Settings -> Connections -> add **OpenAI** with base
   URL `http://ainode-ollama:8080/v1` and a placeholder API key.
 - Disable: `PRISM_ENABLE=0` in `.env` (it is passed to the `ollama` service), or
@@ -289,7 +312,7 @@ after accepting the certificate.
 - Hermes client: `~/.hermes/hindsight/config.json` must hold the same key in
   `api_key`. The plugin reads it at init, so a key change needs a restart of a
   long-running gateway/desktop before memory works again.
-- Image is pinned (`AINODE_HINDSIGHT_TAG=1.2.1`): the bank is a database, so a
+- Image is pinned (`AINODE_HINDSIGHT_TAG=1.3.0`): the bank is a database, so a
   routine `docker compose pull` must not migrate it to an untested release.
 - CPU only. No `/dev/kfd`, no ROCm, no `x-common-render` — the embedder and
   reranker are small CPU models and the store is an embedded PostgreSQL (pg0) in
@@ -301,8 +324,11 @@ after accepting the certificate.
   `_BASE_URL`, `_MODEL`, `_API_KEY`). Default: `qwen3.5-4b-hindsight` on Ollama
   (`ainode-ollama:11434`, imported from `examples/ollama/`), so nothing leaves the
   machine — which means the `ollama` profile has to be on, or `_BASE_URL` has to
-  point at a hosted endpoint. The ternary Bonsai 2 router (`ainode-ollama:8080`,
-  `bonsai2-27b-16k`) is the bigger alternative. `opencode-go` + `deepseek-v4.1-flash` is the tested hosted
+  point at a hosted endpoint. The ternary Bonsai 2.5 router (`ainode-ollama:8080`,
+  `bonsai25-27b-32k`) is the bigger alternative: measured on this task it labelled
+  consolidation effects more accurately than the 4B (13/14 checks against 11/14 on
+  three cases) but took 1.4-3x longer per call, so it stays out of the default seat.
+  `bonsai2-27b-16k` remains for rollback. `opencode-go` + `deepseek-v4.1-flash` is the tested hosted
   alternative (strict json_schema and `reasoning_effort=none` both work through
   that gateway; the provider adds its own `x-opencode-session` header).
 - A retain returns as soon as the memory is accepted; the extraction and
@@ -311,9 +337,11 @@ after accepting the certificate.
   recall 2.7-3.0 s. Which model runs each stage, and how to re-measure on your own
   bank: [`docs/hindsight-memory-cost.md`](docs/hindsight-memory-cost.md).
   `AINODE_HINDSIGHT_LOG_LEVEL=debug` when something looks stuck.
-- `AINODE_HINDSIGHT_OBSERVATIONS` must stay `true`: the Hermes plugin recalls the
-  consolidated observation layer only, so with consolidation off every query answers
-  "No relevant memories found" while `stats` shows the facts are there.
+- Observations are on by default in the image (both 1.2.x and 1.3.0), so there is
+  no variable to set. They matter because clients recall the consolidated layer:
+  with observations off every query answers "No relevant memories found" while
+  `stats` shows the facts are there. Turning them off means setting upstream's
+  `HINDSIGHT_API_ENABLE_OBSERVATIONS=false` yourself, not something this stack does.
 - Restarting is cheap but not free: pg0 needs the 1m `stop_grace_period` to shut
   down cleanly. Do not `docker kill` it, and do not delete `data/hindsight/`.
 

@@ -4,7 +4,7 @@
 # AI services stack including:
 #   - ComfyUI:      Image/video generation with ROCm GPU support
 #   - Ollama:       LLM inference with ROCm GPU support
-#   - Bonsai 2:     Optional ternary 27B model served by the PrismML llama.cpp
+#   - Bonsai 2.5:   Optional ternary 27B model served by the PrismML llama.cpp
 #                   fork next to Ollama (port 8080, see docker/llamacpp)
 #   - Open WebUI:   Web interface for Ollama
 #   - ChromaDB:     Vector database for RAG
@@ -219,14 +219,14 @@ services:
     hostname: ${AINODE_PREFIX:-ainode}-ollama
     networks:
       - ainode-internal
-    # Optional Bonsai 2 server: the PrismML llama.cpp fork runs a second,
+    # Optional Bonsai 2.5 server: the PrismML llama.cpp fork runs a second,
     # OpenAI-compatible endpoint on port 8080 next to Ollama (port 11434).
     # start.sh falls back to a plain `ollama serve` when the binaries or the
     # model files are missing, so leaving this entrypoint in place is safe.
-    # See "Bonsai 2 via PrismML llama-server" in the README.
+    # Setup and the preset list: "Bonsai 2.5 / Prism" in AGENTS.md.
     entrypoint: ["/bin/sh", "/opt/prism/start.sh"]
     environment:
-      # Bonsai 2 (PrismML llama-server on port 8080). start.sh falls back to a
+      # Bonsai 2.5 (PrismML llama-server on port 8080). start.sh falls back to a
       # plain `ollama serve` when the binaries or model files are missing, so
       # 1 is safe everywhere. 0 = never start the second server.
       - PRISM_ENABLE=${PRISM_ENABLE:-1}
@@ -419,7 +419,7 @@ services:
   # routine `pull` must not swap it for an untested upstream release. The only
   # model it needs is the LLM that extracts facts; AINODE_HINDSIGHT_LLM_* in
   # .env chooses it (default: qwen3.5-4b-hindsight on Ollama, imported from
-  # examples/ollama/; the ternary Bonsai 2 27B is the bigger alternative, and any
+  # examples/ollama/; the ternary Bonsai 2.5 27B is the bigger alternative, and any
   # OpenAI-compatible endpoint works).
   #
   # Authentication is two independent layers:
@@ -435,7 +435,7 @@ services:
   hindsight:
     <<: *common
     profiles: ["hindsight"]
-    image: ghcr.io/vectorize-io/hindsight:${AINODE_HINDSIGHT_TAG:-1.2.1}
+    image: ghcr.io/vectorize-io/hindsight:${AINODE_HINDSIGHT_TAG:-1.3.0}
     container_name: ${AINODE_PREFIX:-ainode}-hindsight
     hostname: ${AINODE_PREFIX:-ainode}-hindsight
     networks:
@@ -482,10 +482,10 @@ services:
       - HINDSIGHT_API_LLM_MAX_CONCURRENT=${AINODE_HINDSIGHT_LLM_MAX_CONCURRENT:-1}
       - HINDSIGHT_API_LLM_TIMEOUT=${AINODE_HINDSIGHT_LLM_TIMEOUT:-1800}
       - HINDSIGHT_API_REFLECT_WALL_TIMEOUT=${AINODE_HINDSIGHT_REFLECT_TIMEOUT:-1800}
-      # Observations are the consolidated layer Hermes recalls by default, so
-      # this is not an optional extra: with it off, recall answers "No relevant
-      # memories found" while the facts sit in the bank. See README.
-      - HINDSIGHT_API_ENABLE_OBSERVATIONS=${AINODE_HINDSIGHT_OBSERVATIONS:-true}
+      # Observations (the consolidated layer clients recall) are on by default
+      # in the image since 1.2.x, so there is nothing to set here. Turning them
+      # off makes recall answer "No relevant memories found" with the facts
+      # still in the bank; that is upstream's switch, not this stack's.
       - HINDSIGHT_API_LOG_LEVEL=${AINODE_HINDSIGHT_LOG_LEVEL:-info}
       # Typed decision model. `none` disables it and everything falls back to
       # the LLM above; `hindsight` means "a server speaking /v1/systemone",

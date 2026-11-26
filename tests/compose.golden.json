@@ -204,7 +204,6 @@
         "HINDSIGHT_API_DECISION_MODEL_MODEL": "hs-decide-1-flash",
         "HINDSIGHT_API_DECISION_MODEL_PROVIDER": "none",
         "HINDSIGHT_API_DECISION_MODEL_TIMEOUT": "120",
-        "HINDSIGHT_API_ENABLE_OBSERVATIONS": "true",
         "HINDSIGHT_API_LLM_API_KEY": "<redacted>",
         "HINDSIGHT_API_LLM_BASE_URL": "http://ainode-ollama:11434/v1",
         "HINDSIGHT_API_LLM_MAX_CONCURRENT": "1",
@@ -223,7 +222,7 @@
         "HINDSIGHT_API_TENANT_EXTENSION": "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension"
       },
       "hostname": "ainode-hindsight",
-      "image": "ghcr.io/vectorize-io/hindsight:1.2.1",
+      "image": "ghcr.io/vectorize-io/hindsight:1.3.0",
       "logging": {
         "driver": "none"
       },
