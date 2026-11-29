@@ -481,6 +481,12 @@ services:
       # Local server = one request at a time; parallelism only fights for VRAM.
       - HINDSIGHT_API_LLM_MAX_CONCURRENT=${AINODE_HINDSIGHT_LLM_MAX_CONCURRENT:-1}
       - HINDSIGHT_API_LLM_TIMEOUT=${AINODE_HINDSIGHT_LLM_TIMEOUT:-1800}
+      # 1.3.0's dedup pass asks the LLM to merge near-duplicate observations.
+      # It uses its own client, so it overlaps a consolidation call instead of
+      # queueing behind it, and two 32k requests at once make Ollama spawn a
+      # second runner that wedges (196% CPU, GPU 99%, no answer, no error).
+      # 1.0 returns before the call is made; consolidation still merges exact repeats.
+      - HINDSIGHT_API_CONSOLIDATION_DEDUP_THRESHOLD=${AINODE_HINDSIGHT_DEDUP_THRESHOLD:-1.0}
       - HINDSIGHT_API_REFLECT_WALL_TIMEOUT=${AINODE_HINDSIGHT_REFLECT_TIMEOUT:-1800}
       # Observations (the consolidated layer clients recall) are on by default
       # in the image since 1.2.x, so there is nothing to set here. Turning them

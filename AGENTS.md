@@ -314,6 +314,12 @@ after accepting the certificate.
   long-running gateway/desktop before memory works again.
 - Image is pinned (`AINODE_HINDSIGHT_TAG=1.3.0`): the bank is a database, so a
   routine `docker compose pull` must not migrate it to an untested release.
+  1.3.0 is the last release tested here. Its dedup pass
+  (`HINDSIGHT_API_CONSOLIDATION_DEDUP_THRESHOLD`) is disabled by default in
+  `compose.yml`: it issues an LLM call on its own client, so it can overlap a
+  consolidation call, and two 32k requests at once wedge a local Ollama runner
+  (196 % CPU, no answer, no error). `1.0` returns before the call is made;
+  consolidation still merges exact repeats.
 - CPU only. No `/dev/kfd`, no ROCm, no `x-common-render` — the embedder and
   reranker are small CPU models and the store is an embedded PostgreSQL (pg0) in
   `data/hindsight/`. Do not "optimise" it onto a GPU base image.
