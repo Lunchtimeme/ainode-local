@@ -1,0 +1,13 @@
+FROM /models/muse/Muse-Glimmer-1.5-30B-Uncensored-IQ3_S.gguf
+PARAMETER num_ctx 196608
+PARAMETER num_gpu 99
+PARAMETER num_thread 16
+# ainode: runtime = llamacpp
+# ainode: batch-size = 256
+# ainode: ubatch-size = 128
+# ainode: flash-attn = on
+# ainode: fit = off
+# ainode: cache-type-k = q8_0
+# ainode: cache-type-v = q4_0
+# ainode: mmproj = /models/muse/mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf
+# ainode: no-mmproj-offload = true

@@ -1,0 +1,119 @@
+# Opt-in overlay, Compose >= 2.24.4. See docs/memory-manager.md.
+# Give the manager the old DNS aliases on the front network. Only the manager
+# and the inference engines share the second bridge (outbound downloads work).
+services:
+  memory-manager:
+    profiles: [memory-manager]
+    extends: {file: ./docker/llm/devices.yml, service: "manager-${AINODE_LLM_BACKEND:-vulkan}"}
+    build:
+      context: ./docker/memory-manager
+    container_name: ${AINODE_PREFIX:-ainode}-memory-manager
+    user: "${AINODE_USER_UID:-1000}:${AINODE_USER_GID:-100}"
+    logging: {driver: none}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      AINODE_LLM_BACKEND: ${AINODE_LLM_BACKEND:-vulkan}
+      ENDPOINT_OLLAMA: http://127.0.0.1:${AINODE_OLLAMA_PORT:-11434}/v1
+      ENDPOINT_PRISM: http://bonsai.${AINODE_LAN_DOMAIN:-localdomain}:${AINODE_HTTP_PORT:-80}/v1
+      ENDPOINT_COMFYUI: http://comfyui.${AINODE_LAN_DOMAIN:-localdomain}:${AINODE_HTTP_PORT:-80}
+      ENDPOINT_STRATA: http://127.0.0.1:${STRATA_LOOPBACK_PORT:-18080}/v1
+      ENDPOINT_LLM: http://127.0.0.1:${AINODE_LLM_PORT:-19874}/v1
+      ENDPOINT_ROUTERS: http://127.0.0.1:${AINODE_ROUTER_PORT:-19875}
+      MANAGER_BIND: 0.0.0.0
+      MANAGER_PROFILES: ${COMPOSE_PROFILES:-}
+      AINODE_PREFIX: ${AINODE_PREFIX:-ainode}
+      AINODE_GPU_CARD: ${AINODE_GPU_CARD:-}
+      STRATA_API_KEY: ${STRATA_API_KEY:-}
+    volumes:
+      - ./data/memory-manager:/config
+      - ./data/llm:/registry
+      - ./data/common/models:/models:ro
+      - ./data/ollama/models/blobs:/blobs:ro
+      - prism-slots:/slots/prism
+      - llm-slots:/slots/llm
+    ports:
+      - "127.0.0.1:${AINODE_ROUTER_PORT:-19875}:19875"
+      - "127.0.0.1:${AINODE_MANAGER_PORT:-8787}:8787"
+      - "127.0.0.1:${STRATA_LOOPBACK_PORT:-18080}:18080"
+      - "127.0.0.1:${AINODE_LLM_PORT:-19874}:19873"
+    networks:
+      ainode-internal:
+        aliases:
+          - ${AINODE_PREFIX:-ainode}-ollama
+          - ${AINODE_PREFIX:-ainode}-prism
+          - ${AINODE_PREFIX:-ainode}-comfyui
+      inference:
+        aliases: [manager-inference]
+
+  llm:
+    profiles: [llm]
+    extends: {file: ./docker/llm/devices.yml, service: "${AINODE_LLM_BACKEND:-vulkan}"}
+    build:
+      context: ./docker/llm
+      target: llm-${AINODE_LLM_BACKEND:-vulkan}
+    image: ${AINODE_PREFIX:-ainode}-llm:${AINODE_LLM_BACKEND:-vulkan}
+    container_name: ${AINODE_PREFIX:-ainode}-llm
+    user: "${AINODE_USER_UID:-1000}:${AINODE_USER_GID:-100}"
+    logging: {driver: none}
+    restart: unless-stopped
+    networks: [inference]
+    environment:
+      AINODE_LLM_RUNTIME: ${AINODE_LLM_RUNTIME:-}
+      AINODE_LLM_BACKEND: ${AINODE_LLM_BACKEND:-vulkan}
+    volumes:
+      - ./data/common/models:/models:ro
+      - ./data/ollama/models/blobs:/blobs:ro
+      - ./data/llm:/registry:ro
+      - llm-slots:/slots/llm
+    tmpfs: [/tmp:mode=1777]
+
+  reverseproxy:
+    depends_on:
+      memory-manager: {condition: service_started, required: false}
+  ollama:
+    networks: !override [inference]
+    environment:
+      OLLAMA_KEEP_ALIVE: "-1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+  prism:
+    networks: !override [inference]
+    environment:
+      AINODE_MEMORY_MANAGER: "1"
+    volumes:
+      - prism-slots:/slots/prism
+  comfyui:
+    networks: !override [inference]
+  strata:
+    restart: unless-stopped
+    networks: !override [inference]
+    ports: !reset []
+    volumes:
+      - ./data/memory-manager/run-defaults.json:/data/config/strata/run-defaults.json:ro
+    environment:
+      STRATA_SET: ${STRATA_SET:-vram-reserve-mib=4096} idle-unload=0
+  openwebui:
+    environment:
+      OLLAMA_BASE_URL: http://${AINODE_PREFIX:-ainode}-memory-manager:11434
+      COMFYUI_BASE_URL: http://${AINODE_PREFIX:-ainode}-memory-manager:8188
+  hindsight:
+    environment:
+      HINDSIGHT_API_LLM_BASE_URL: ${AINODE_HINDSIGHT_LLM_BASE_URL:-http://${AINODE_PREFIX:-ainode}-memory-manager:11434/v1}
+
+networks:
+  inference: {}
+volumes:
+  prism-slots:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=${AINODE_PRISM_SLOT_MIB:-4096}m,uid=${AINODE_USER_UID:-1000},gid=${AINODE_USER_GID:-100},mode=0700
+  llm-slots:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=${AINODE_LLM_SLOT_MIB:-8192}m,uid=${AINODE_USER_UID:-1000},gid=${AINODE_USER_GID:-100},mode=0700

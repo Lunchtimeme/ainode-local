@@ -21,7 +21,7 @@
 # Conditions are declared in the template's first lines:
 #   # render-if: none                  always
 #   # render-if: profile comfyui       only when comfyui is in COMPOSE_PROFILES
-#   # render-if: var PRISM_ENABLE 1    only when $PRISM_ENABLE equals 1
+#   # render-if: var SOME_VAR value    only when $SOME_VAR equals value
 #
 # Templates are rendered with an explicit envsubst list, so nginx's own
 # variables ($host, $remote_addr, $server_addr, ...) are left untouched.
@@ -62,13 +62,28 @@ ainode_require_cmd envsubst \
 ainode_load_env "$ENV_FILE"
 [ -f "$ENV_FILE" ] || echo "warning: $ENV_FILE not found, using defaults" >&2
 
-SUBST_VARS='${AINODE_PREFIX} ${AINODE_LAN_DOMAIN} ${CRAWL4AI_API_TOKEN} ${STRATA_API_KEY} ${HINDSIGHT_API_KEY}'
+SUBST_VARS='${AINODE_PREFIX} ${AINODE_LAN_DOMAIN} ${CRAWL4AI_API_TOKEN} ${STRATA_API_KEY} ${HINDSIGHT_API_KEY} ${AINODE_OLLAMA_UPSTREAM_HOST} ${AINODE_PRISM_UPSTREAM_HOST} ${AINODE_COMFYUI_UPSTREAM_HOST} ${AINODE_STRATA_UPSTREAM_HOST} ${AINODE_STRATA_UPSTREAM_PORT} ${AINODE_COMFY_QUEUE_TIMEOUT}'
 export AINODE_PREFIX=${AINODE_PREFIX:-ainode}
 export AINODE_LAN_DOMAIN=${AINODE_LAN_DOMAIN:-localdomain}
 export HINDSIGHT_API_KEY=${AINODE_HINDSIGHT_API_KEY:-}
-# Mirror the compose default for the template conditions: compose passes
-# PRISM_ENABLE=${PRISM_ENABLE:-1} to the ollama service, so "unset" means on.
-export PRISM_ENABLE=${PRISM_ENABLE:-1}
+# With the memory-manager profile enabled, the model-bearing backends route
+# through its transparent proxy instead of direct container DNS. Everything
+# else (paths, headers, auth, timeouts) stays in the templates unchanged.
+export AINODE_OLLAMA_UPSTREAM_HOST="${AINODE_PREFIX}-ollama"
+export AINODE_PRISM_UPSTREAM_HOST="${AINODE_PREFIX}-prism"
+export AINODE_COMFYUI_UPSTREAM_HOST="${AINODE_PREFIX}-comfyui"
+export AINODE_STRATA_UPSTREAM_HOST="${AINODE_PREFIX}-strata"
+export AINODE_STRATA_UPSTREAM_PORT=8080
+export AINODE_COMFY_QUEUE_TIMEOUT=""
+if ainode_has_profile memory-manager; then
+    export AINODE_OLLAMA_UPSTREAM_HOST="${AINODE_PREFIX}-memory-manager"
+    export AINODE_PRISM_UPSTREAM_HOST="${AINODE_PREFIX}-memory-manager"
+    export AINODE_COMFYUI_UPSTREAM_HOST="${AINODE_PREFIX}-memory-manager"
+    export AINODE_STRATA_UPSTREAM_HOST="${AINODE_PREFIX}-memory-manager"
+    export AINODE_STRATA_UPSTREAM_PORT=18080
+    # Admission can wait behind a running model or a previous workflow.
+    export AINODE_COMFY_QUEUE_TIMEOUT=$'proxy_read_timeout 660;\n\t\t'
+fi
 
 # ------------------------------------------------------------------------------
 # Preflight: runtime config files that compose mounts by path
@@ -150,6 +165,8 @@ should_render() {
         none) return 0 ;;
         profile)
             if ainode_has_profile "$needle"; then return 0; fi
+            # The unified router serves both historical inference addresses.
+            if [[ $needle == ollama || $needle == prism ]] && ainode_has_profile llm && ainode_has_profile memory-manager; then return 0; fi
             echo "  skip $(basename "$file"): profile '$needle' not enabled" >&2
             return 1 ;;
         var)

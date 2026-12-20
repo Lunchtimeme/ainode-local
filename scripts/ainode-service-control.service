@@ -1,0 +1,13 @@
+[Unit]
+Description=AINode dashboard service controls
+
+[Service]
+WorkingDirectory=%h/ainode
+ExecStart=/usr/bin/python3 -B %h/ainode/scripts/manager-service-control.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

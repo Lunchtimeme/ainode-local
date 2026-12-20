@@ -80,7 +80,7 @@ async def unload_all_models_async(
 
 
 async def get_loaded_llamacpp_models_async(
-    api_url: str = "http://ainode-ollama:8080",
+    api_url: str = "http://ainode-prism:8080",
 ) -> List[Dict[str, Any]]:
     """Get the llama.cpp router models that are currently loaded."""
     try:
@@ -116,7 +116,7 @@ async def get_loaded_llamacpp_models_async(
 
 
 async def unload_all_llamacpp_models_async(
-    api_url: str = "http://ainode-ollama:8080",
+    api_url: str = "http://ainode-prism:8080",
 ) -> int:
     """Unload all currently loaded llama.cpp router models from VRAM.
 
@@ -167,6 +167,129 @@ async def unload_all_llamacpp_models_async(
     except Exception as e:
         print(f"Error unloading llama.cpp models: {e}")
         return 0
+
+
+def _router_model_id(model: Dict[str, Any]) -> str:
+    return model.get("id", model.get("model", "")) or ""
+
+
+async def save_llamacpp_slots_async(
+    api_url: str = "http://ainode-prism:8080",
+) -> Dict[str, str]:
+    """Snapshot each loaded router model's KV slot into the server's tmpfs.
+
+    The router proxies /slots with ?model=<id>, so this works without reaching
+    the child's loopback port. The snapshot is written under --slot-save-path
+    (tmpfs inside the prism container), not to disk. Returns model_id ->
+    filename for restore_llamacpp_slots_async.
+    """
+    saved: Dict[str, str] = {}
+    loaded_models = await get_loaded_llamacpp_models_async(api_url)
+
+    if not loaded_models:
+        return saved
+
+    timeout = aiohttp.ClientTimeout(total=120)
+
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        for model in loaded_models:
+            model_name = _router_model_id(model)
+
+            if not model_name:
+                continue
+
+            filename = f"{model_name.replace('/', '_')}.slot"
+
+            try:
+                async with session.post(
+                    f"{api_url.rstrip('/')}/slots/0?action=save",
+                    params={"model": model_name},
+                    json={"model": model_name, "filename": filename},
+                ) as response:
+                    if response.status != 200:
+                        body = await response.text()
+                        print(
+                            f"Could not save KV slot for {model_name}: "
+                            f"HTTP {response.status} {body}"
+                        )
+                        continue
+
+                    data = await response.json()
+                    saved[model_name] = data.get("filename", filename)
+                    print(
+                        f"Saved KV slot for {model_name}: "
+                        f"{data.get('n_written', 0)} bytes in "
+                        f"{data.get('timings', {}).get('save_ms')} ms"
+                    )
+
+            except Exception as e:
+                print(f"Error saving KV slot for {model_name}: {e}")
+
+    return saved
+
+
+async def restore_llamacpp_slots_async(
+    saved: Dict[str, str],
+    api_url: str = "http://ainode-prism:8080",
+) -> int:
+    """Reload each model and restore its saved KV slot from the server's tmpfs.
+
+    A one-token completion forces the router to spawn the child; restoring the
+    slot afterwards replaces that dummy state, so the next real request reuses
+    the whole saved prefix instead of re-prefilling it.
+    """
+    if not saved:
+        return 0
+
+    restored = 0
+    timeout = aiohttp.ClientTimeout(total=300)
+
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        for model_name, filename in saved.items():
+            try:
+                async with session.post(
+                    f"{api_url.rstrip('/')}/v1/chat/completions",
+                    json={
+                        "model": model_name,
+                        "messages": [{"role": "user", "content": "."}],
+                        "max_tokens": 1,
+                        "temperature": 0,
+                        "stream": False,
+                    },
+                ) as response:
+                    if response.status != 200:
+                        body = await response.text()
+                        print(
+                            f"Could not reload {model_name} for slot restore: "
+                            f"HTTP {response.status} {body}"
+                        )
+                        continue
+
+                async with session.post(
+                    f"{api_url.rstrip('/')}/slots/0?action=restore",
+                    params={"model": model_name},
+                    json={"model": model_name, "filename": filename},
+                ) as response:
+                    if response.status != 200:
+                        body = await response.text()
+                        print(
+                            f"Could not restore KV slot for {model_name}: "
+                            f"HTTP {response.status} {body}"
+                        )
+                        continue
+
+                    data = await response.json()
+                    restored += 1
+                    print(
+                        f"Restored KV slot for {model_name}: "
+                        f"{data.get('n_restored', 0)} tokens in "
+                        f"{data.get('timings', {}).get('restore_ms')} ms"
+                    )
+
+            except Exception as e:
+                print(f"Error restoring KV slot for {model_name}: {e}")
+
+    return restored
 
 
 async def get_comfyui_free_vram_async(
@@ -269,6 +392,16 @@ async def free_comfyui_memory_async(
 
 class Tools:
     class Valves(BaseModel):
+        managed_mode: bool = Field(
+            default=False,
+            description=(
+                "Opt-in managed mode. When enabled, Memory Manager handles "
+                "all backend switching via proxied ComfyUI; the tool makes "
+                "no direct unload, save, restore, free, or sleep calls, "
+                "including on error paths."
+            ),
+        )
+
         unload_ollama_models: bool = Field(
             default=True,
             description=(
@@ -302,11 +435,11 @@ class Tools:
         )
 
         llamacpp_url: str = Field(
-            default="http://ainode-ollama:8080",
+            default="http://ainode-prism:8080",
             description=(
-                "llama.cpp router API URL, without the /v1 suffix. Use the "
-                "Docker service hostname when Open WebUI and llama.cpp are "
-                "in separate containers."
+                "Prism llama.cpp router API URL, without the /v1 suffix. Use "
+                "the Docker service hostname when Open WebUI and Prism are in "
+                "separate containers."
             ),
         )
 
@@ -336,6 +469,9 @@ class Tools:
         __event_emitter__: Optional[Callable[[Dict[str, Any]], Any]] = None,
     ) -> None:
         """Free ComfyUI's VRAM so the chat LLM can reload afterwards."""
+        if self.valves.managed_mode:
+            return
+
         if not self.valves.free_comfyui_after_generation:
             return
 
@@ -367,14 +503,17 @@ class Tools:
     ) -> str:
         """
         Generate an image and display it in-line with current chat. Unloads ollama (you) or llama.cpp (Bonsai2 Qwen) from VRAM first, releases ComfyUI's VRAM afterwards so your model can load back in when finished.
+        When managed_mode is enabled, Memory Manager handles all backend switching via proxied ComfyUI and this tool makes no direct unload/save/restore/free/sleep calls.
         Your prompt should specify "anime style" unless another style like photorealistic is requested.
         Use "Image generation guidelines" in your knowlege library unless just adjusting a previously used prompt.
         """
 
+        saved_slots: Dict[str, str] = {}
+
         # ============================================================
         # 1. Unload Ollama
         # ============================================================
-        if self.valves.unload_ollama_models:
+        if not self.valves.managed_mode and self.valves.unload_ollama_models:
             if __event_emitter__:
                 await __event_emitter__(
                     {
@@ -393,19 +532,24 @@ class Tools:
         # ============================================================
         # 1b. Unload llama.cpp router models (Bonsai2 Qwen)
         # ============================================================
-        if self.valves.unload_llamacpp_models:
+        if not self.valves.managed_mode and self.valves.unload_llamacpp_models:
             if __event_emitter__:
                 await __event_emitter__(
                     {
                         "type": "status",
                         "data": {
                             "description": (
-                                "Unloading Bonsai2 (llama.cpp) from VRAM..."
+                                "Saving Bonsai2 context to RAM and unloading "
+                                "from VRAM..."
                             ),
                             "done": False,
                         },
                     }
                 )
+
+            saved_slots = await save_llamacpp_slots_async(
+                api_url=self.valves.llamacpp_url
+            )
 
             unloaded_count = await unload_all_llamacpp_models_async(
                 api_url=self.valves.llamacpp_url
@@ -507,7 +651,26 @@ class Tools:
             # the tool returns, because the LLM reload starts as soon
             # as it gets control back.
             # ========================================================
-            await self._release_comfyui_vram_async(__event_emitter__)
+            if not self.valves.managed_mode:
+                await self._release_comfyui_vram_async(__event_emitter__)
+
+            if not self.valves.managed_mode and saved_slots:
+                if __event_emitter__:
+                    await __event_emitter__(
+                        {
+                            "type": "status",
+                            "data": {
+                                "description": (
+                                    "Restoring Bonsai2 context from RAM..."
+                                ),
+                                "done": False,
+                            },
+                        }
+                    )
+
+                await restore_llamacpp_slots_async(
+                    saved_slots, api_url=self.valves.llamacpp_url
+                )
 
             # ========================================================
             # 8. Finish status
@@ -567,8 +730,18 @@ class Tools:
 
         except Exception as e:
             # Release ComfyUI even when generation failed: it may still
-            # be holding partially loaded models.
-            await self._release_comfyui_vram_async(__event_emitter__)
+            # be holding partially loaded models. Managed mode leaves
+            # all switching to Memory Manager instead.
+            if not self.valves.managed_mode:
+                await self._release_comfyui_vram_async(__event_emitter__)
+
+            if not self.valves.managed_mode and saved_slots:
+                try:
+                    await restore_llamacpp_slots_async(
+                        saved_slots, api_url=self.valves.llamacpp_url
+                    )
+                except Exception:
+                    pass
 
             if __event_emitter__:
                 await __event_emitter__(

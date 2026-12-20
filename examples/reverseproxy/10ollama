@@ -13,7 +13,7 @@ server {
 	location ~ ^/(.*)$ {
 		resolver 127.0.0.11 valid=30s;
 		proxy_bind $server_addr;
-		set $ainode_host "${AINODE_PREFIX}-ollama";
+		set $ainode_host "${AINODE_OLLAMA_UPSTREAM_HOST}";
 		proxy_pass http://$ainode_host:11434/$1$is_args$args;
 
 		# Add WebSocket support
@@ -37,7 +37,7 @@ server {
 	location ~ ^/(.*)$ {
 		resolver 127.0.0.11 valid=30s;
 		proxy_bind $server_addr;
-		set $ainode_host "${AINODE_PREFIX}-ollama";
+		set $ainode_host "${AINODE_OLLAMA_UPSTREAM_HOST}";
 		proxy_pass http://$ainode_host:11434/$1$is_args$args;
 
 		# Add WebSocket support

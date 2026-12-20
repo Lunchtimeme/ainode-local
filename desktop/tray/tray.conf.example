@@ -1,0 +1,10 @@
+# Copy to ~/.config/ainode/tray.conf (or point AINODE_TRAY_CONFIG at it).
+# Values are literal; the file is not a shell script.
+
+# Absolute path to an executable run directly (no arguments, no shell).
+# Leave unset/disabled to grey out the menu entry.
+#start_ainode=/usr/local/bin/ainode-start
+#stop_ainode=/usr/local/bin/ainode-stop
+
+# Opened by the "Open Dashboard" menu entry.
+#dashboard_url=http://127.0.0.1:8787/

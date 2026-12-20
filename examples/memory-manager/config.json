@@ -1,0 +1,33 @@
+{
+  "policy": {
+    "idle_seconds": 900,
+    "comfy_idle_seconds": 120,
+    "reserve_mib": 1536,
+    "park_models": 1,
+    "park_mib": 4096,
+    "ram_floor_mib": 8192
+  },
+  "backends": [
+    {
+      "name": "llm",
+      "url": "http://llm:8080",
+      "model": "qwen3.5-4b-hindsight",
+      "models": {
+        "qwen3.5-4b-hindsight": 7168
+      },
+      "slots": "/slots/llm"
+    },
+    {
+      "name": "comfyui",
+      "url": "http://comfyui:8188",
+      "model": "workflow",
+      "peak_mib": 12288
+    },
+    {
+      "name": "strata",
+      "url": "http://strata:8080",
+      "model": "qwen4-35b-a3b",
+      "peak_mib": 12288
+    }
+  ]
+}

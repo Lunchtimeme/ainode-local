@@ -1,4 +1,4 @@
-# render-if: var PRISM_ENABLE 1
+# render-if: profile prism
 server {
 	listen 80;
 	listen 443 ssl;
@@ -16,7 +16,7 @@ server {
 	location / {
 		resolver 127.0.0.11 valid=30s;
 		proxy_bind $server_addr;
-		set $ainode_upstream "http://${AINODE_PREFIX}-ollama:8080";
+		set $ainode_upstream "http://${AINODE_PRISM_UPSTREAM_HOST}:8080";
 		proxy_pass $ainode_upstream;
 
 		# Streaming responses and long generations

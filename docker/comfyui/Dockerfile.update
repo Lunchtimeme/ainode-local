@@ -6,16 +6,17 @@
 # layers.
 #
 # Why this exists:
-#   docker/comfyui/Dockerfile clones ComfyUI *before* installing PyTorch, so
-#   bumping the ComfyUI ref with a normal rebuild invalidates the torch nightly
-#   layer (6.8 GB), the requirements layer (3.0 GB) and the custom-node
-#   dependency layers (~2.9 GB). This overlay only replaces the checkout and
-#   the pip packages the release pins, which is tens-to-hundreds of MB.
+#   docker/comfyui/Dockerfile installs the pinned ROCm torch stack and the
+#   custom-node extras in an independent dependency stage, then copies the
+#   ComfyUI checkout in late. A normal rebuild with a new COMFYUI_REF therefore
+#   keeps those layers cached too, but this overlay is still the cheapest way
+#   to move an existing image: it only replaces the checkout, ComfyUI's core
+#   requirements, and (when present) ComfyUI-Manager.
 #
 # Usage:
 #   docker build -f docker/comfyui/Dockerfile.update \
 #       --build-arg BASE_IMAGE=ainode-comfyui:latest \
-#       --build-arg COMFYUI_REF=v0.45.0 \
+#       --build-arg COMFYUI_REF=v0.49.0 \
 #       -t ainode-comfyui:latest ./docker/comfyui
 #   docker compose up -d --no-deps comfyui
 #
@@ -23,19 +24,31 @@
 # omitted when the running image is tagged that way.
 #
 # Keep COMFYUI_REF in sync with docker/comfyui/Dockerfile so that a full rebuild
-# reproduces the same state.
+# reproduces the same state. The overlay does not install node extras; use a
+# full rebuild with COMFYUI_EXTRAS=full/core when changing those.
 # ==============================================================================
 ARG BASE_IMAGE=ainode-comfyui:latest
 FROM ${BASE_IMAGE}
 
-ARG COMFYUI_REF=v0.44.0
+ARG COMFYUI_REF=v0.49.0
+ARG USER_UID=1000
+ARG USER_GID=100
 
 USER user
 WORKDIR /home/user/app
 
 # PIP_CONSTRAINT is inherited from the parent image and pins torch/torchvision/
 # torchaudio/triton to the ROCm build, so nothing here can replace it.
-RUN git fetch --depth 1 origin refs/tags/${COMFYUI_REF}:refs/tags/${COMFYUI_REF} \
- && git checkout -f ${COMFYUI_REF}
+RUN git fetch --depth 1 origin "+refs/tags/${COMFYUI_REF}:refs/tags/${COMFYUI_REF}" \
+ && git checkout -f "${COMFYUI_REF}"
 
-RUN --mount=type=cache,target=/home/user/.cache/pip /home/user/venv/bin/pip install -r requirements.txt
+# ComfyUI v0.49.0 core requirements add packages such as comfy-aimdo,
+# comfy-kitchen and comfy-angle. If the base image has ComfyUI-Manager installed
+# (COMFYUI_EXTRAS=full), also apply the release's manager_requirements.txt pin;
+# a core image has no manager package and stays core.
+RUN --mount=type=cache,target=/home/user/.cache/pip,uid=${USER_UID},gid=${USER_GID},sharing=locked \
+    /home/user/venv/bin/pip install -r requirements.txt \
+ && if [ -f manager_requirements.txt ] \
+       && /home/user/venv/bin/python -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('comfyui_manager') else 1)"; then \
+        /home/user/venv/bin/pip install -r manager_requirements.txt; \
+    fi

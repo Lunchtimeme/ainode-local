@@ -3,7 +3,7 @@
 # ==============================================================================
 # AI services stack including:
 #   - ComfyUI:      Image/video generation with ROCm GPU support
-#   - Ollama:       LLM inference with ROCm GPU support
+#   - Ollama/Prism: independent LLM servers, Vulkan by default
 #   - Bonsai 2.5:   Optional ternary 27B model served by the PrismML llama.cpp
 #                   fork next to Ollama (port 8080, see docker/llamacpp)
 #   - Open WebUI:   Web interface for Ollama
@@ -128,7 +128,8 @@ services:
         <<: *build-args-gpu
         # Both are honoured only at build time. Wiring them here is what makes
         # AINODE_COMFYUI_REF / AINODE_GPU_ARCH in .env mean anything.
-        COMFYUI_REF: ${AINODE_COMFYUI_REF:-v0.44.0}
+        COMFYUI_REF: ${AINODE_COMFYUI_REF:-v0.49.0}
+        COMFYUI_EXTRAS: ${AINODE_COMFYUI_EXTRAS:-full}
         AINODE_GPU_ARCH: ${AINODE_GPU_ARCH:-gfx1201}
     container_name: ${AINODE_PREFIX:-ainode}-comfyui
     hostname: ${AINODE_PREFIX:-ainode}-comfyui
@@ -204,50 +205,44 @@ services:
   # Provides the LLM backend for Open WebUI.
   # ============================================================================
   ollama:
-    <<: *common-render
-    # Local model host: Ollama plus the PrismML router for the ternary Bonsai
-    # pack, both in this one container. A profile rather than a core service,
-    # because an agent that only needs search and extraction should not pull
-    # 16 GB of GPU runtime for it.
-    profiles: ["ollama"]
+    <<: *common
+    profiles: [ollama]
+    extends: {file: ./docker/llm/devices.yml, service: "${AINODE_LLM_BACKEND:-vulkan}"}
     build:
-      context: .
-      dockerfile: ./docker/ollama/Dockerfile
-      args:
-        <<: *build-args-gpu
+      context: ./docker/llm
+      target: ollama-${AINODE_LLM_BACKEND:-vulkan}
+    image: ${AINODE_PREFIX:-ainode}-ollama:${AINODE_LLM_BACKEND:-vulkan}
+    user: "${AINODE_USER_UID:-1000}:${AINODE_USER_GID:-100}"
     container_name: ${AINODE_PREFIX:-ainode}-ollama
     hostname: ${AINODE_PREFIX:-ainode}-ollama
-    networks:
-      - ainode-internal
-    # Optional Bonsai 2.5 server: the PrismML llama.cpp fork runs a second,
-    # OpenAI-compatible endpoint on port 8080 next to Ollama (port 11434).
-    # start.sh falls back to a plain `ollama serve` when the binaries or the
-    # model files are missing, so leaving this entrypoint in place is safe.
-    # Setup and the preset list: "Bonsai 2.5 / Prism" in AGENTS.md.
-    entrypoint: ["/bin/sh", "/opt/prism/start.sh"]
+    networks: [ainode-internal]
     environment:
-      # Bonsai 2.5 (PrismML llama-server on port 8080). start.sh falls back to a
-      # plain `ollama serve` when the binaries or model files are missing, so
-      # 1 is safe everywhere. 0 = never start the second server.
-      - PRISM_ENABLE=${PRISM_ENABLE:-1}
-    # tmpfs with exec permission (required by Ollama)
+      OLLAMA_NOPRUNE: "1"
     tmpfs:
       - /home/user/tmp:exec,mode=01777
+      - /home/user/.cache:mode=1777
+      - /tmp:mode=1777
     volumes:
-      # PrismML llama-server binaries, router preset and start script
-      - ./docker/llamacpp:/opt/prism:ro
-      # Persistent model storage
       - ./data/ollama:/home/user/.ollama
-      - ./data/common/models:/models
-      # Temporary storage
-      - type: tmpfs
-        target: /home/user/.cache
-        tmpfs:
-          mode: 01777
-      - type: tmpfs
-        target: /tmp
-        tmpfs:
-          mode: 01777
+      - ./data/common/models:/models:ro
+
+  prism:
+    <<: *common
+    profiles: [prism]
+    extends: {file: ./docker/llm/devices.yml, service: "${AINODE_LLM_BACKEND:-vulkan}"}
+    build:
+      context: ./docker/llm
+      target: prism-${AINODE_LLM_BACKEND:-vulkan}
+    image: ${AINODE_PREFIX:-ainode}-prism:${AINODE_LLM_BACKEND:-vulkan}
+    user: "${AINODE_USER_UID:-1000}:${AINODE_USER_GID:-100}"
+    container_name: ${AINODE_PREFIX:-ainode}-prism
+    hostname: ${AINODE_PREFIX:-ainode}-prism
+    networks: [ainode-internal]
+    tmpfs: [/tmp:mode=1777]
+    volumes:
+      - ./docker/llamacpp/start.sh:/opt/prism/start.sh:ro
+      - ./docker/llamacpp/models.ini:/opt/prism/models.ini:ro
+      - ./data/common/models/bonsai:/models/bonsai:ro
 
   # ============================================================================
   # Open WebUI - Chat Interface
@@ -377,10 +372,12 @@ services:
   # ============================================================================
   strata:
     <<: *common-render
-    image: ghcr.io/niko1221/strata:${AINODE_STRATA_TAG:-0.2.13-rocm-gfx120x}
+    image: ghcr.io/niko1221/strata:${AINODE_STRATA_TAG:-0.2.29-rocm-gfx120x}
     container_name: ${AINODE_PREFIX:-ainode}-strata
     hostname: ${AINODE_PREFIX:-ainode}-strata
     profiles: ["strata"]
+    # Model residency requires an explicit load, including after daemon restarts.
+    restart: "no"
     # No mem_limit on purpose: the engine plans from total system RAM and warns
     # when it sees a cap. Docker's default 10 s SIGTERM grace is too short for a
     # loading/unloading model, hence the two-minute stop window.
@@ -394,17 +391,30 @@ services:
       # Empty lets Strata generate its own key, which would then not match the
       # bearer the reverse proxy injects. Set STRATA_API_KEY before enabling.
       - API_KEY=${STRATA_API_KEY:-}
-      - MODEL=${STRATA_MODEL:-IQ3_XXS}
+      - FAMILY=${STRATA_FAMILY:-qwen4-35b-a3b}
+      - MODEL=${STRATA_MODEL:-UD-IQ3_XXS}
       - CONTEXT=${STRATA_CONTEXT:-32k}
+      - PARALLEL=${STRATA_PARALLEL:-1}
+      - KV=${STRATA_KV:-int8}
       - VISION=${STRATA_VISION:-off}
+      - DRAFTING=${STRATA_DRAFTING:-mtp}
       - TUNE=${STRATA_TUNE:-skip}
       # Reuse GGUFs already on disk; otherwise the first start downloads tens of GB.
       - MODEL_PATH=${STRATA_MODEL_PATH:-/models/strata}
+      # Leave 4 GiB for the desktop, and keep 8 GiB of host RAM free. The Qwen4
+      # memory guard is opt-in on Linux, so STRATA_RAM_KEEP_GIB alone is not enough.
+      - STRATA_SET=${STRATA_SET:-vram-reserve-mib=4096}
+      - STRATA_QWEN4_MEMORY_GUARD=${STRATA_MEMORY_GUARD:-1}
+      - STRATA_RAM_KEEP_GIB=${STRATA_RAM_KEEP_GIB:-8}
     networks:
       - ainode-internal
+    # Hermes on the host uses this loopback-only endpoint. No LAN port is exposed;
+    # Open WebUI uses the container network, and nginx remains optional for LAN DNS.
+    ports:
+      - "127.0.0.1:${STRATA_LOOPBACK_PORT:-18080}:8080"
     volumes:
-      - ./data/strata:/data
-      - ./data/common/models:/models:ro
+      - ${STRATA_DATA_DIR:-./data/strata}:/data
+      - ${STRATA_MODEL_HOST_PATH:-./data/common/models/strata}:/models/strata:ro
 
   # ============================================================================
   # Hindsight - agent memory service (retain / recall / reflect)
@@ -610,6 +620,7 @@ services:
       # and its vhosts resolve upstreams lazily (resolver + a variable in
       # proxy_pass), so a missing backend answers 502 at request time instead of
       # keeping nginx from starting at all.
+      prism:     { condition: service_started, required: false }
       ollama:    { condition: service_started, required: false }
       openwebui: { condition: service_started, required: false }
       comfyui:   { condition: service_started, required: false }

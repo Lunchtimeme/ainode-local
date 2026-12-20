@@ -19,14 +19,14 @@ server {
 	location / {
 		resolver 127.0.0.11 valid=30s;
 		proxy_bind $server_addr;
-		set $ainode_upstream "http://${AINODE_PREFIX}-comfyui:8188";
-		proxy_pass $ainode_upstream;
+		set $ainode_upstream "http://${AINODE_COMFYUI_UPSTREAM_HOST}:8188";
+		${AINODE_COMFY_QUEUE_TIMEOUT}proxy_pass $ainode_upstream;
 	}
 
 	# WebSocket support
 	location /ws {
 		resolver 127.0.0.11 valid=30s;
-		set $ainode_upstream "http://${AINODE_PREFIX}-comfyui:8188";
+		set $ainode_upstream "http://${AINODE_COMFYUI_UPSTREAM_HOST}:8188";
 		proxy_pass $ainode_upstream;
 		proxy_http_version 1.1;
 		proxy_set_header Upgrade $http_upgrade;

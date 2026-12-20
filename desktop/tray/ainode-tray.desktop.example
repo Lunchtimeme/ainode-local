@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AINode Tray
+Comment=Optional AINode status notifier client
+Exec=/ABSOLUTE/PATH/TO/desktop/tray/ainode-tray
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

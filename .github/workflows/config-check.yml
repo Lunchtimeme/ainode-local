@@ -65,3 +65,33 @@ jobs:
 # heuristic false positives in docker/openwebui/Dockerfile (an empty
 # OPENAI_API_KEY placeholder and the boolean WEBUI_AUTH), both of which are
 # legitimate ENV instructions here. Run it by hand when editing a Dockerfile.
+
+  memory-manager:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: docker/memory-manager/go.mod
+          cache: false
+      - name: Gateway, policy and adapters
+        working-directory: docker/memory-manager
+        run: |
+          go vet ./...
+          go test -race -timeout 60s ./...
+          node --check web/app.js
+      - name: Unified LLM router
+        working-directory: docker/llm/router
+        run: |
+          go vet ./...
+          go test -race -timeout 60s ./...
+      - name: Integration contracts (no running containers)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gettext-base libglib2.0-dev libdbusmenu-glib-dev libjson-c-dev libcurl4-openssl-dev libcairo2-dev
+          tests/manager-compose.sh
+          tests/manager-render.sh
+          python3 -B tests/test_llm_modelfile.py
+          python3 -B tests/test_managed_image.py
+          python3 -B tests/test_service_control.py
+          make -C desktop/tray test

@@ -45,7 +45,7 @@ chmod 600 "$ENV_FILE"
 # harmless and makes enabling that profile a one-line change later.
 # WEBUI_SECRET_KEY is deliberately not here: empty means Open WebUI manages its
 # own key.
-SECRETS="CRAWL4AI_API_TOKEN SEARXNG_SECRET AINODE_HINDSIGHT_API_KEY"
+SECRETS="CRAWL4AI_API_TOKEN SEARXNG_SECRET AINODE_HINDSIGHT_API_KEY STRATA_API_KEY"
 
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT

@@ -60,7 +60,8 @@
       "build": {
         "args": {
           "AINODE_GPU_ARCH": "gfx1201",
-          "COMFYUI_REF": "v0.44.0",
+          "COMFYUI_EXTRAS": "full",
+          "COMFYUI_REF": "v0.49.0",
           "RENDER_GID": "28",
           "USER_GID": "100",
           "USER_UID": "1000",
@@ -378,41 +379,29 @@
     },
     "ollama": {
       "build": {
-        "args": {
-          "RENDER_GID": "28",
-          "USER_GID": "100",
-          "USER_UID": "1000",
-          "VIDEO_GID": "27"
-        },
-        "context": "<repo>",
-        "dockerfile": "./docker/ollama/Dockerfile"
+        "context": "<repo>/docker/llm",
+        "dockerfile": "Dockerfile",
+        "target": "ollama-vulkan"
       },
       "command": null,
       "container_name": "ainode-ollama",
       "devices": [
         {
           "permissions": "rwm",
-          "source": "/dev/kfd",
-          "target": "/dev/kfd"
-        },
-        {
-          "permissions": "rwm",
           "source": "/dev/dri",
           "target": "/dev/dri"
         }
       ],
-      "entrypoint": [
-        "/bin/sh",
-        "/opt/prism/start.sh"
-      ],
+      "entrypoint": null,
       "environment": {
-        "PRISM_ENABLE": "1"
+        "OLLAMA_NOPRUNE": "1"
       },
       "group_add": [
         "28",
         "27"
       ],
       "hostname": "ainode-ollama",
+      "image": "ainode-ollama:vulkan",
       "logging": {
         "driver": "none"
       },
@@ -424,16 +413,12 @@
       ],
       "restart": "unless-stopped",
       "tmpfs": [
-        "/home/user/tmp:exec,mode=01777"
+        "/home/user/tmp:exec,mode=01777",
+        "/home/user/.cache:mode=1777",
+        "/tmp:mode=1777"
       ],
+      "user": "1000:100",
       "volumes": [
-        {
-          "bind": {},
-          "read_only": true,
-          "source": "<repo>/docker/llamacpp",
-          "target": "/opt/prism",
-          "type": "bind"
-        },
         {
           "bind": {},
           "source": "<repo>/data/ollama",
@@ -442,23 +427,10 @@
         },
         {
           "bind": {},
+          "read_only": true,
           "source": "<repo>/data/common/models",
           "target": "/models",
           "type": "bind"
-        },
-        {
-          "target": "/home/user/.cache",
-          "tmpfs": {
-            "mode": 1023
-          },
-          "type": "tmpfs"
-        },
-        {
-          "target": "/tmp",
-          "tmpfs": {
-            "mode": 1023
-          },
-          "type": "tmpfs"
         }
       ]
     },
@@ -545,6 +517,66 @@
         }
       ]
     },
+    "prism": {
+      "build": {
+        "context": "<repo>/docker/llm",
+        "dockerfile": "Dockerfile",
+        "target": "prism-vulkan"
+      },
+      "command": null,
+      "container_name": "ainode-prism",
+      "devices": [
+        {
+          "permissions": "rwm",
+          "source": "/dev/dri",
+          "target": "/dev/dri"
+        }
+      ],
+      "entrypoint": null,
+      "group_add": [
+        "28",
+        "27"
+      ],
+      "hostname": "ainode-prism",
+      "image": "ainode-prism:vulkan",
+      "logging": {
+        "driver": "none"
+      },
+      "networks": {
+        "ainode-internal": null
+      },
+      "profiles": [
+        "prism"
+      ],
+      "restart": "unless-stopped",
+      "tmpfs": [
+        "/tmp:mode=1777"
+      ],
+      "user": "1000:100",
+      "volumes": [
+        {
+          "bind": {},
+          "read_only": true,
+          "source": "<repo>/docker/llamacpp/start.sh",
+          "target": "/opt/prism/start.sh",
+          "type": "bind"
+        },
+        {
+          "bind": {},
+          "read_only": true,
+          "source": "<repo>/docker/llamacpp/models.ini",
+          "target": "/opt/prism/models.ini",
+          "type": "bind"
+        },
+        {
+          "bind": {},
+          "read_only": true,
+          "source": "<repo>/data/common/models/bonsai",
+          "target": "/models/bonsai",
+          "type": "bind"
+        }
+      ]
+    },
     "reverseproxy": {
       "build": {
         "context": "<repo>",
@@ -562,6 +594,10 @@
           "required": false
         },
         "openwebui": {
+          "condition": "service_started",
+          "required": false
+        },
+        "prism": {
           "condition": "service_started",
           "required": false
         }
@@ -686,8 +722,15 @@
       "environment": {
         "API_KEY": "<redacted>",
         "CONTEXT": "32k",
-        "MODEL": "IQ3_XXS",
+        "DRAFTING": "mtp",
+        "FAMILY": "qwen4-35b-a3b",
+        "KV": "int8",
+        "MODEL": "UD-IQ3_XXS",
         "MODEL_PATH": "/models/strata",
+        "PARALLEL": "1",
+        "STRATA_QWEN4_MEMORY_GUARD": "1",
+        "STRATA_RAM_KEEP_GIB": "8",
+        "STRATA_SET": "vram-reserve-mib=4096",
         "TUNE": "skip",
         "VISION": "off"
       },
@@ -696,17 +739,26 @@
         "27"
       ],
       "hostname": "ainode-strata",
-      "image": "ghcr.io/niko1221/strata:0.2.13-rocm-gfx120x",
+      "image": "ghcr.io/niko1221/strata:0.2.29-rocm-gfx120x",
       "logging": {
         "driver": "none"
       },
       "networks": {
         "ainode-internal": null
       },
+      "ports": [
+        {
+          "host_ip": "127.0.0.1",
+          "mode": "ingress",
+          "protocol": "tcp",
+          "published": "18080",
+          "target": 8080
+        }
+      ],
       "profiles": [
         "strata"
       ],
-      "restart": "unless-stopped",
+      "restart": "no",
       "shm_size": "2147483648",
       "stop_grace_period": "2m0s",
       "ulimits": {
@@ -725,8 +777,8 @@
         {
           "bind": {},
           "read_only": true,
-          "source": "<repo>/data/common/models",
-          "target": "/models",
+          "source": "<repo>/data/common/models/strata",
+          "target": "/models/strata",
           "type": "bind"
         }
       ]

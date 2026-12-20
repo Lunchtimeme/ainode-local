@@ -29,7 +29,7 @@ table below), which leaves no headroom in a 16k window for the reply — and dec
 bandwidth-bound, so 3 GB of 5-bit weights answers faster than 7 GB of 1.6-bit ones.
 The alternative is the ternary Bonsai 2 27B router at 16k (`bonsai2-27b-16k`, 7.2 GB):
 more weight for harder merges, slower on every row below, and less VRAM left for
-ComfyUI. Its successor `bonsai25-27b-32k` (6.2 GB) is the current preset and decodes
+ComfyUI. Its successor `bonsai25-27b` (6.2 GB) is the current preset and decodes
 faster, but these rows were measured on the 2 and are kept as the honest baseline;
 on the consolidation prompt the 2.5 took 23.5 s against the 4B's 17.2 s. Both keep memory text on the machine, and one `.env` block switches between
 them.

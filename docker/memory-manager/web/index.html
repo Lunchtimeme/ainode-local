@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <title>AINode Memory Manager</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to dashboard</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">MM</span>
+        <div class="brand-text">
+          <h1>AINode Memory Manager</h1>
+          <p class="tagline">VRAM &amp; RAM stack dashboard</p>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <span id="conn-badge" class="badge badge-muted">Not connected</span>
+        <span id="pause-badge" class="badge badge-muted">Status unknown</span>
+        <button type="button" id="token-toggle" class="btn btn-small" aria-expanded="false" aria-controls="auth-panel">API token</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="layout">
+    <div id="message-region" class="message" role="status" aria-live="polite" aria-atomic="true" hidden>
+      <span id="message-text"></span>
+    </div>
+
+    <section id="auth-panel" class="panel" aria-labelledby="auth-title" hidden>
+      <div class="panel-head">
+        <h2 id="auth-title">API token</h2>
+      </div>
+      <p class="hint">Paste the manager bearer token from <code class="inline-code">~/ainode/data/memory-manager/manager.key</code> (relative to the repo: <code class="inline-code">data/memory-manager/manager.key</code>). It is kept in this browser's local storage and sent only in the Authorization header to this origin. It is never stored in cookies or added to the URL.</p>
+      <form id="auth-form" class="auth-form" autocomplete="off">
+        <label for="token-input">Bearer token</label>
+        <div class="inline-fields">
+          <input id="token-input" name="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste token from manager.key" required>
+          <button type="submit" class="btn btn-primary">Save token</button>
+          <button type="button" id="forget-token" class="btn">Forget token</button>
+        </div>
+      </form>
+      <p id="auth-state" class="hint auth-state" role="status" aria-live="polite"></p>
+    </section>
+
+    <div id="dashboard" class="dashboard" hidden>
+      <section class="panel" aria-labelledby="overview-title">
+        <div class="panel-head">
+          <h2 id="overview-title">VRAM &amp; RAM overview</h2>
+          <span id="refresh-note" class="hint"></span>
+        </div>
+        <div class="memory-block">
+          <div class="memory-labels">
+            <span id="mem-summary">—</span>
+            <span id="mem-detail">—</span>
+          </div>
+          <progress id="mem-bar" value="0" max="1" aria-label="VRAM used"></progress>
+        </div>
+        <dl class="stat-grid">
+          <div class="stat">
+            <dt>VRAM reserve target</dt>
+            <dd id="stat-reserve">—</dd>
+          </div>
+          <div class="stat">
+            <dt>Reserved VRAM peaks</dt>
+            <dd id="stat-committed">—</dd>
+          </div>
+          <div class="stat">
+            <dt>Parked RAM contexts</dt>
+            <dd id="stat-parked">—</dd>
+          </div>
+          <div class="stat">
+            <dt>Host RAM free</dt>
+            <dd id="stat-ram-free">—</dd>
+          </div>
+          <div class="stat">
+            <dt>Waiting requests</dt>
+            <dd id="stat-waiting">—</dd>
+          </div>
+        </dl>
+        <p class="hint panel-note">VRAM figures come from GPU telemetry. Parked contexts are saved snapshots in host RAM (tmpfs), not VRAM. Budgets, reserves and limits are not preallocated reservations.</p>
+        <p id="notice" class="notice" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="controls-title">
+        <div class="panel-head">
+          <h2 id="controls-title">Manager controls</h2>
+          <span class="hint">Pause blocks new admissions after the current job.</span>
+        </div>
+        <div class="button-row">
+          <button type="button" id="btn-pause" class="btn btn-primary">Pause</button>
+          <button type="button" id="btn-release" class="btn" title="Unload resident models from VRAM; contexts may be saved to parked RAM.">Release VRAM</button>
+          <button type="button" id="btn-drop-all" class="btn" title="Delete all saved RAM context snapshots without unloading models.">Drop all saved RAM contexts</button>
+        </div>
+        <p class="hint panel-note">Release unloads resident models from VRAM and may park (save) their contexts in RAM when parking is enabled. Drop all saved RAM contexts clears the saved snapshots in RAM only; it does not unload models or free VRAM.</p>
+      </section>
+
+      <section class="panel" aria-labelledby="backends-title">
+        <div class="panel-head">
+          <h2 id="backends-title">Backends</h2>
+          <span id="backend-count" class="hint"></span>
+        </div>
+        <ul id="backend-list" class="backend-list"></ul>
+        <p id="backend-empty" class="empty" hidden>No backends reported.</p>
+      </section>
+
+      <section class="panel" aria-labelledby="enroll-title">
+        <div class="panel-head">
+          <h2 id="enroll-title">Enroll LLM</h2>
+          <span class="hint">Enroll an installed ID or add a mounted GGUF to llm.</span>
+        </div>
+        <form id="enroll-form" class="policy-form" autocomplete="off" novalidate>
+          <div class="form-grid">
+            <div class="field">
+              <label for="enroll-target">Router</label>
+              <select id="enroll-target" name="target" required></select>
+            </div>
+            <div class="field" id="enroll-new-name-field" hidden>
+              <label for="enroll-name">New router name (lowercase slug)</label>
+              <input id="enroll-name" name="name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="63" placeholder="llama-router" disabled>
+            </div>
+            <div class="field">
+              <label for="enroll-model">Model ID</label>
+              <input id="enroll-model" name="model" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="512" placeholder="Exact model ID" required>
+            </div>
+            <div class="field">
+              <label for="enroll-peak_mib">Peak VRAM (MiB)</label>
+              <input id="enroll-peak_mib" name="peak_mib" type="number" min="1" max="16777216" step="1" inputmode="numeric" placeholder="Measured budget" required>
+            </div>
+            <div class="field" id="enroll-url-field" hidden>
+              <label for="enroll-url">Router URL (inference network only)</label>
+              <input id="enroll-url" name="url" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="http://llama-router:8080" disabled>
+            </div>
+          </div>
+          <div class="field" id="enroll-modelfile-field" hidden>
+            <label for="enroll-modelfile">Modelfile (optional for llm)</label>
+            <textarea id="enroll-modelfile" name="modelfile" rows="5" spellcheck="false" autocapitalize="off" placeholder="FROM /models/example/model.gguf&#10;PARAMETER num_ctx 4096" aria-describedby="modelfile-help" disabled></textarea>
+            <label for="enroll-import">Import a local Modelfile into the editor</label>
+            <input id="enroll-import" type="file" disabled>
+            <p class="hint" id="modelfile-help">Leave blank for an installed ID. For a new ID, paste or import text with one FROM path under /models/ or /blobs/sha256-… and optional supported PARAMETER or # ainode: settings. GGUF files must already be mounted read-only. Only the text is sent.</p>
+          </div>
+          <p class="hint panel-note">For a new separate llama.cpp router choose <strong>New llama.cpp router</strong>, use a lowercase slug, and give only its inference-network origin <code class="inline-code">http://&lt;docker-service&gt;:port</code> (no paths). Existing routers ignore the URL field. Peak VRAM is an admission limit, not a reservation. The manager does not download or pull models.</p>
+          <div class="button-row">
+            <button type="submit" class="btn btn-primary">Enroll LLM</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="stack" class="panel" aria-labelledby="stack-title" hidden>
+        <div class="panel-head">
+          <h2 id="stack-title">Stack services</h2>
+          <span class="hint">TCP reachability · checked every 30 s</span>
+        </div>
+        <ul id="services" class="service-list"></ul>
+        <p id="service-control-note" class="hint panel-note" role="status" aria-live="polite"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="policy-title">
+        <div class="panel-head">
+          <h2 id="policy-title">Resource limits</h2>
+          <span id="policy-note" class="hint" role="status" aria-live="polite"></span>
+        </div>
+        <form id="policy-form" class="policy-form">
+          <div class="form-grid">
+            <div class="field">
+              <label for="policy-idle_seconds">Model idle timeout (s)</label>
+              <input id="policy-idle_seconds" name="idle_seconds" type="number" min="0" max="604800" step="1" inputmode="numeric" required>
+            </div>
+            <div class="field">
+              <label for="policy-comfy_idle_seconds">ComfyUI idle timeout (s)</label>
+              <input id="policy-comfy_idle_seconds" name="comfy_idle_seconds" type="number" min="0" max="604800" step="1" inputmode="numeric" required>
+            </div>
+            <div class="field">
+              <label for="policy-reserve_mib">VRAM reserve target (MiB)</label>
+              <input id="policy-reserve_mib" name="reserve_mib" type="number" min="0" max="16777216" step="1" inputmode="numeric" required>
+            </div>
+            <div class="field">
+              <label for="policy-park_models">Saved RAM contexts limit (count)</label>
+              <input id="policy-park_models" name="park_models" type="number" min="0" max="128" step="1" inputmode="numeric" required>
+            </div>
+            <div class="field">
+              <label for="policy-park_mib">Parked RAM limit (MiB)</label>
+              <input id="policy-park_mib" name="park_mib" type="number" min="0" max="16777216" step="1" inputmode="numeric" required>
+            </div>
+            <div class="field">
+              <label for="policy-ram_floor_mib">Host RAM floor (MiB)</label>
+              <input id="policy-ram_floor_mib" name="ram_floor_mib" type="number" min="0" max="16777216" step="1" inputmode="numeric" required>
+            </div>
+          </div>
+          <p class="hint panel-note">These values are admission limits and free-space targets, not preallocated VRAM or RAM reservations. Parked RAM is a retained-snapshot ceiling; saving a context may briefly use more tmpfs space before the manager prunes it.</p>
+          <div class="button-row">
+            <button type="submit" class="btn btn-primary">Save limits</button>
+            <button type="button" id="policy-reset" class="btn">Revert</button>
+          </div>
+        </form>
+      </section>
+    </div>
+
+    <noscript>
+      <p class="panel">JavaScript is required to use this dashboard.</p>
+    </noscript>
+  </main>
+</body>
+</html>

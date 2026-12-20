@@ -1,0 +1,22 @@
+# Compose extends: select device permissions together with the image target.
+services:
+  vulkan:
+    devices: [/dev/dri]
+    group_add: ["${AINODE_RENDER_GID:-28}", "${AINODE_VIDEO_GID:-27}"]
+  rocm:
+    extends: {service: vulkan}
+    devices: [/dev/kfd]
+  cuda:
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+
+  # AMD telemetry reads sysfs. NVIDIA's injected nvidia-smi needs glibc.
+  manager-vulkan: {}
+  manager-rocm: {}
+  manager-cuda:
+    extends: {service: cuda}
+    build: {target: nvidia}
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: utility

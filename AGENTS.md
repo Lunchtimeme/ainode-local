@@ -70,9 +70,12 @@ local unless `.env` points it elsewhere.
 House rules:
 
 - **Additive changes only.** Do not change an existing service's image, volumes,
-  network, or published ports. Never restart or rebuild the ROCm services
-  (`comfyui`, `ollama`, `kokoro-fastapi`, `openwebui`) without an explicit request.
-- **Everything except the proxy is a compose profile** (`ollama`, `openwebui`,
+  network, or published ports without an explicit request. Before restarting or
+  recreating a service, check that the agent itself does not depend on it: the
+  chat model may be served here, and vision, SearXNG, Crawl4AI, Kokoro TTS and
+  embeddings all run in this stack. Restart only the one service that needs it;
+  a rebuild re-downloads 1–2 GB on this line, so it needs an explicit go-ahead.
+- **Everything except the proxy is a compose profile** (`ollama`, `prism`, `openwebui`,
   which carries `chroma`, `comfyui`, `kokoro`, `searxng`, `crawl4ai`, `strata`,
   `hindsight`, `hindsight-decider`); `COMPOSE_PROFILES` in `.env` is the switch.
   Anything gated that way must keep `reverseproxy`'s `depends_on` entry
@@ -117,7 +120,7 @@ House rules:
 | SearXNG | `searxng` | `ainode-searxng` | `ainode-searxng:8080` | `http://searxng.localdomain` |
 | Crawl4AI | `crawl4ai` | `ainode-crawl4ai` | `ainode-crawl4ai:11235` | `http://crawl4ai.localdomain` |
 | Ollama | `ollama` | `ainode-ollama` | `ainode-ollama:11434` | `http://ollama.localdomain:11434` |
-| Bonsai 2.5 / Prism | `ollama` + `PRISM_ENABLE=1` | `ainode-ollama` | `ainode-ollama:8080` | `http://bonsai.localdomain` |
+| Bonsai 2.5 / Prism | `prism` | `ainode-prism` | `ainode-prism:8080` | `http://bonsai.localdomain` |
 | ComfyUI | `comfyui` | `ainode-comfyui` | `ainode-comfyui:8188` | `http://comfyui.localdomain` |
 | Open WebUI | `openwebui` | `ainode-openwebui` | `ainode-openwebui:8080` | `http://openwebui.localdomain` |
 | ChromaDB | `openwebui` | `ainode-chroma` | `ainode-chroma:8000` | none |
@@ -136,9 +139,7 @@ and injects the key, so a browser needs only the password.
 
 A hostname whose service is disabled in `COMPOSE_PROFILES` has no vhost at all and
 falls through to the catch-all `00default`, which answers `404` on purpose. A
-`502` means the vhost exists but the container behind it is down — `bonsai.localdomain`
-is the one that can do this today, when `PRISM_ENABLE=1` is set but the `ollama`
-profile is not.
+`502` means the vhost exists but the container behind it is down.
 
 From another container on `ainode-internal`, use the internal address; from the
 host or another LAN device, use the `*.localdomain` name. Internal calls skip the
@@ -179,6 +180,17 @@ after accepting the certificate.
 - Hermes uses it through the `crawl4ai` plugin and
   `web.extract_backend: crawl4ai`.
 
+## Managed GPU routing (opt-in)
+
+With the `memory-manager` profile and `compose.memory.yml` overlay, use the
+[manager routes and maintenance procedure](docs/memory-manager.md) instead of
+calling the engines directly or doing the manual swaps below. Never print the
+manager key. Dashboard: `http://127.0.0.1:8787/`; no public admin vhost. The
+optional `llm` profile adds the unified inference router, host loopback `19874` by default.
+The regular proxy hostnames still work. In this mode, use `managed_mode` in the
+native image tool. Offline checks: `tests/manager-compose.sh`,
+`tests/manager-render.sh`, `(cd docker/memory-manager && go test -race ./...)`.
+
 ## Ollama — local LLMs
 
 - Native API: `http://ollama.localdomain:11434` — `/api/tags`, `/api/chat`,
@@ -205,7 +217,7 @@ after accepting the certificate.
 ## Bonsai 2.5 / Prism — local OpenAI-compatible model
 
 - Endpoint: `http://bonsai.localdomain/v1` (OpenAI-compatible), also reachable as
-  `ainode-ollama:8080/v1` inside the stack.
+  `ainode-prism:8080/v1` inside the stack.
 - Model ids are router presets in `docker/llamacpp/models.ini`:
   `bonsai25-27b` (32k), `bonsai25-27b-16k`, `bonsai25-27b-64k`,
   `bonsai25-27b-64k-nomtp` (drafting off) and `bonsai25-27b-uncensored` (base
@@ -228,25 +240,19 @@ after accepting the certificate.
   (`status.value` reports `loaded`/`sleeping`/`unloaded`).
 - Chat example: `POST /v1/chat/completions` with
   `{"model":"bonsai25-27b","messages":[...]}`.
-- Binaries and the router preset live in `docker/llamacpp/` (mounted at
-  `/opt/prism`). Start script: `docker/llamacpp/start.sh`; it launches the
-  newest extracted `llama-prism-*` build by name, currently `b12178`, which is
-  the build that carries the Bonsai 2.5 MTP head (anything older than `b12128`
-  will not draft).
-- Setup: extract a PrismML Linux x86_64 build into `docker/llamacpp/` (gitignored);
-  put the GGUF pack, the optional `mmproj` projector and any LoRA in
+- Enable the `prism` profile. The checksum-pinned PrismML binary lives in its
+  own image, built from `docker/llm/Dockerfile`. `AINODE_LLM_BACKEND` selects
+  Vulkan (default), ROCm or experimental CUDA for both Ollama and Prism.
+- Setup: put the GGUF pack, the optional `mmproj` projector and any LoRA in
   `data/common/models/bonsai/`; register them in `docker/llamacpp/models.ini` as a
   `[section]` (`model = /models/bonsai/<pack>.gguf`, optional `mmproj`,
   `lora-scaled = <file>:<scale>`). The section name is the model id.
-- Apply preset changes with `docker compose restart ollama`. To restart only the
-  router (keeps Ollama and its resident model alive):
-  `docker exec ainode-ollama pkill -f 'llama-server --models-preset'` and then
-  re-run the `LD_LIBRARY_PATH=... llama-server --models-preset ...` line from
-  `start.sh` with `docker exec -d`.
+- Recreate only `prism` after replacing the preset or start script; these
+  are individual read-only mounts. Ollama runs independently.
 - Open WebUI: Admin Panel -> Settings -> Connections -> add **OpenAI** with base
-  URL `http://ainode-ollama:8080/v1` and a placeholder API key.
-- Disable: `PRISM_ENABLE=0` in `.env` (it is passed to the `ollama` service), or
-  remove the binaries.
+  URL `http://ainode-prism:8080/v1` and a placeholder API key.
+- Disable: stop `prism`, remove it from `COMPOSE_PROFILES` and the manager
+  config if managed, then regenerate the vhosts.
 - VRAM: the router loads on the first request and unloads after 120 s idle. For
   explicit unloads around image generation, import
   `examples/openwebui/tools/native_image_gen_v2.py` via Workspace -> Tools; it
@@ -330,8 +336,8 @@ after accepting the certificate.
   `_BASE_URL`, `_MODEL`, `_API_KEY`). Default: `qwen3.5-4b-hindsight` on Ollama
   (`ainode-ollama:11434`, imported from `examples/ollama/`), so nothing leaves the
   machine — which means the `ollama` profile has to be on, or `_BASE_URL` has to
-  point at a hosted endpoint. The ternary Bonsai 2.5 router (`ainode-ollama:8080`,
-  `bonsai25-27b-32k`) is the bigger alternative: measured on this task it labelled
+  point at a hosted endpoint. The ternary Bonsai 2.5 router (`ainode-prism:8080`,
+  `bonsai25-27b`) is the bigger alternative: measured on this task it labelled
   consolidation effects more accurately than the 4B (13/14 checks against 11/14 on
   three cases) but took 1.4-3x longer per call, so it stays out of the default seat.
   `bonsai2-27b-16k` remains for rollback. `opencode-go` + `deepseek-v4.1-flash` is the tested hosted
