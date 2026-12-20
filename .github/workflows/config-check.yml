@@ -56,6 +56,12 @@ jobs:
           cp examples/crawl4ai/config.yml data/crawl4ai/config.yml
           cp examples/searxng/settings.yml data/searxng/settings.yml
           scripts/init-env.sh
+          scripts/init-memory-manager.sh
+          docker compose config --services | grep -Fx memory-manager
+          scripts/render-config.sh
+          test "$(stat -c %a data/reverseproxy/sites-enabled/10ollama)" = "600"
+          # Also exercise a tools-only installation without the GPU overlay.
+          sed -i -e '/^COMPOSE_FILE=/d' -e 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=searxng,crawl4ai/' .env
           scripts/render-config.sh
           ls -l data/reverseproxy/sites-enabled
           # the generated files carry bearer tokens

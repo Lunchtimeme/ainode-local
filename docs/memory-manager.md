@@ -1,6 +1,6 @@
 # Memory Manager — single-GPU preview
 
-One person, multiple clients, one GPU. This is an **inference gateway**, not a watchdog that guesses from VRAM activity. No Docker socket, privileged sidecar, cloud calls, prompt database or extra Python runtime. It uses Go's HTTP reverse proxy and the engines' own model-control APIs. The optional [tray](../desktop/tray/README.md) is a client, not the scheduler. Closing the dashboard or tray does not disable scheduling.
+The default Memory Manager keeps language and image models in VRAM together when they fit and swaps them out when they don’t. Route all inference through it so it can check each request against the available VRAM. This is an **inference gateway**, not a watchdog that guesses from VRAM activity. No Docker socket, privileged sidecar, cloud calls, prompt database or extra Python runtime. It uses Go's HTTP reverse proxy and the engines' own model-control APIs. The optional [tray](../desktop/tray/README.md) is a client, not the scheduler. Closing the dashboard or tray does not disable scheduling.
 
 ## What happens on a turn
 
@@ -11,13 +11,13 @@ One person, multiple clients, one GPU. This is an **inference gateway**, not a w
 
 **Budgeting is admission control, not a hardware limit.** A browser can allocate after a check, an unknown ComfyUI node can do GPU work outside `/prompt`, and runtime options, batch size, context, vision, or a different checkpoint can exceed a measured peak. ComfyUI has one configurable worst-case workflow budget, not a graph profiler. Use conservative measurements, leave margin, and restrict the stack to trusted clients. GPU work outside the gateway is not scheduled. Standard Compose targets Linux AMD sysfs; it does not grant the manager a GPU device. A native binary can also use `nvidia-smi` with a single GPU; the scratch image does not include that binary.
 
-## Enable it deliberately
+## Configure the default setup
 
 Requires Docker Compose **2.24.4+** (`!override`), Linux, `openssl`, and the ordinary AINode prerequisites. Start from the repository root. Read the migration steps before touching a running installation.
 
 1. Run `scripts/init-memory-manager.sh` as the account matching `AINODE_USER_UID` / `AINODE_USER_GID`. It creates private files in `data/memory-manager/`, seeds the private registry `data/llm/models.ini` from `examples/memory-manager/models.ini`, and never prints or overwrites the key. It does not start anything. Never commit `data/memory-manager/` or `data/llm/`. The checked-in [examples](../examples/memory-manager/) contain no credentials.
 2. Edit `data/memory-manager/config.json`. The preferred managed model server is **`llm`** (`"url": "http://llm:8080"`, `"slots": "/slots/llm"`); it replaces the old managed `ollama`, `prism` and `muse` backends. **Remove backends you do not run**, including ComfyUI or Strata if disabled. Set exact model IDs and measured **additional peak MiB**, including weights, KV at maximum context, compute buffers, drafts and vision. The example numbers are starting points, not guarantees. `model` is the default. `models` maps known IDs to budgets and supplies the dashboard selector. Prefer no `peak_mib` fallback for multi-model engines; with one, unknown IDs use that budget. The `llm` router is multi-model; every ID it advertises needs a budget. Ollama-style `:latest` suffixes are normalized on the managed `llm` route. Strata serves one configured model; use its actual API ID. Use the private service names in the example, not the front DNS aliases (that would loop). Optional per-model `defaults` can inject `system` and `stop`.
-3. In `.env`, enable the preferred managed `llm` profile and `memory-manager`. Use the overlay **and** profile together. For example:
+3. Fresh `.env` files already select `openwebui,llm,memory-manager`. Use the overlay **and** profile together. For example:
 
    ```ini
    COMPOSE_FILE=compose.yml:compose.memory.yml

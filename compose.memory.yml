@@ -1,4 +1,4 @@
-# Opt-in overlay, Compose >= 2.24.4. See docs/memory-manager.md.
+# Default overlay for new installations, Compose >= 2.24.4. See docs/memory-manager.md.
 # Give the manager the old DNS aliases on the front network. Only the manager
 # and the inference engines share the second bridge (outbound downloads work).
 services:

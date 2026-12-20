@@ -21,17 +21,17 @@ A privacy-focused approach is implemented as follows:
 
 ## Sharing one GPU
 
-The optional [Memory Manager](memory-manager.md) gives one GPU to a single managed **`llm`** model server (the preferred managed profile, replacing the old managed `ollama`, `prism` and `muse` services), plus Strata and ComfyUI. Standalone `ollama` and `prism` profiles remain opt-in for unmanaged use without the overlay. The `llm` service is one supervisor running `llama.cpp` or the PrismML fork per preset (`AINODE_LLM_RUNTIME=llamacpp|prism`) with `AINODE_LLM_BACKEND=vulkan` default, experimental `cuda`, or `rocm` (Prism only). It keeps a chat model warm across tool calls, makes room for a competing image job, and can park a router slot in bounded RAM. A local dashboard and [static Linux tray](../desktop/tray/) show the GPU budget and provide manual controls. Managed LLM endpoints include the OpenAI-compatible `:8080/v1` alias and the `:11434` Ollama-compatible subset (not full Ollama); model presets live in the private `data/llm/models.ini` registry. This is an opt-in preview: configure measured peaks and enable the overlay, not just the profile.
+The default [Memory Manager](memory-manager.md) budgets VRAM for the `llm` server, Strata and ComfyUI. The `llm` service is one supervisor running `llama.cpp` or the PrismML fork per preset (`AINODE_LLM_RUNTIME=llamacpp|prism`) with `AINODE_LLM_BACKEND=vulkan` default, experimental `cuda`, or `rocm` (Prism only). It keeps a chat model warm across tool calls, makes room for a competing image job, and can park a router slot in bounded RAM. A local dashboard and [static Linux tray](../desktop/tray/) show the GPU budget and provide manual controls. Managed LLM endpoints include the OpenAI-compatible `:8080/v1` alias and the `:11434` Ollama-compatible subset (not full Ollama); model presets live in the private `data/llm/models.ini` registry. Configure measured peaks before starting.
 
 ## Supercharging a hosted agent
 
-If you already pay for a cloud agent — Claude Code, Codex, Hermes, or anything else that can call HTTP — you can keep its model and give it the three things a subscription sells separately: web search, page extraction, and memory across sessions. Install this stack with only that in mind:
+If you already pay for a cloud agent — Claude Code, Codex, Hermes, or anything else that can call HTTP — you can keep its model and give it the three things a subscription sells separately: web search, page extraction, and memory across sessions. For just these tools, comment out `COMPOSE_FILE` in `.env` and set:
 
 ```ini
 COMPOSE_PROFILES=searxng,crawl4ai,hindsight,hindsight-decider
 ```
 
-That is a metasearch API with no key and no quota, a headless browser that turns a URL into Markdown, and a memory service the agent writes to and reads from, all behind one reverse proxy on `*.localdomain`. The search index, the browser and the memory database are yours, and the stack calls no model vendor on its own — the fact extractor is local by default and `.env` is the only thing that can point it elsewhere; what your agent then puts into its cloud context is still up to the agent. It is also a small install: search and extraction are 8.6 GB of images with no GPU and no model, the two memory services add 6 GB, and every service here is opt-in. Memory needs an extraction model too — the stack imports a 4B one from [examples/ollama/](../examples/ollama/) (3.1 GB) or points `.env` at the ternary Bonsai 2.5 27B. Point the agent at [AGENTS.md](../AGENTS.md) and it has the endpoints, the auth and the request shapes — including the one switch the decider needs (`AINODE_HINDSIGHT_DECISION_PROVIDER=hindsight`), without which it runs but is never called.
+SearXNG searches the web, Crawl4AI converts pages to Markdown and Hindsight stores facts across sessions. Configure `AINODE_HINDSIGHT_LLM_*` for an existing OpenAI-compatible extractor. A hosted extractor sees the text you send it. The optional decider requires `AINODE_HINDSIGHT_DECISION_PROVIDER=hindsight`. See [AGENTS.md](../AGENTS.md) for endpoints and authentication.
 
 ## Components
 
@@ -60,7 +60,7 @@ The repository is organized as follows:
 *   `scripts` - Host-side helpers: `render-config.sh` (nginx vhosts), `set-basic-auth.sh` (basic auth users), `build-base.sh` (base image with your UID), `check-compose.sh` (regression test), and `llm-modelfile.py` (compiles Ollama Modelfiles into the managed `llm` router preset).
 *   `examples` - Versioned templates. `examples/reverseproxy/*` are the *source* of the generated vhosts; `examples/searxng/` and `examples/crawl4ai/` hold the runtime config files you copy into `data/`; `examples/ollama/` holds importable Modelfiles.
 *   `docs` - Longer-form notes that would drown the README: [docs/hindsight-memory-cost.md](hindsight-memory-cost.md), [docs/memory-manager.md](memory-manager.md) and [docs/comfyui-updates.md](comfyui-updates.md).
-*   `compose.memory.yml` - Opt-in Memory Manager overlay; the preferred managed model server is the `llm` profile. Its private preset registry lives at `data/llm/models.ini` (gitignored, seeded by `scripts/init-memory-manager.sh`).
+*   `compose.memory.yml` - Default Memory Manager overlay; the preferred managed model server is the `llm` profile. Its private preset registry lives at `data/llm/models.ini` (gitignored, seeded by `scripts/init-memory-manager.sh`).
 *   `tests` - Golden configuration for `scripts/check-compose.sh`.
 *   `AGENTS.md` - Service access details and conventions for agents, including the hookup for each agent-facing service.
 *   `llms.txt` - A one-page map for an agent that has just discovered the repository.
@@ -107,9 +107,9 @@ Sizes are the image on disk, measured on a reference install; weights are not in
 | an agent that can search and read pages | `searxng,crawl4ai` | 12 GB | none |
 | …and memory across sessions | `searxng,crawl4ai,hindsight,hindsight-decider` | 18 GB | 3.1 GB extractor + 1.5 GiB decider |
 | a chat UI against a hosted model | `openwebui` | 27 GB | none |
-| the full local stack | `ollama,prism,openwebui,searxng,crawl4ai,hindsight` | images above (Ollama and Prism separate) | whatever you download |
+| the full local stack | `openwebui,llm,memory-manager,comfyui,searxng,crawl4ai,hindsight` | depends on selected services | whatever you download |
 
-That is why `.env.example` starts with only `searxng,crawl4ai`: it reaches a working sidecar in one pull, and every GPU-heavy service is one line away.
+Fresh installs select `openwebui,llm,memory-manager`. Run `scripts/init-memory-manager.sh` and [configure models and VRAM budgets](memory-manager.md) before starting. For recipes without the manager, comment out `COMPOSE_FILE` in `.env`.
 
 1.  **Clone the repository:**
     ```bash
@@ -148,7 +148,7 @@ That is why `.env.example` starts with only `searxng,crawl4ai`: it reaches a wor
     scripts/init-env.sh
     $EDITOR .env
     ```
-    `init-env.sh` creates `.env` from the example, locks it down, and generates `CRAWL4AI_API_TOKEN`, `SEARXNG_SECRET` and `AINODE_HINDSIGHT_API_KEY`. The first two are needed by the default profiles: Crawl4AI authenticates to the proxy with its token, and SearXNG signs its session cookies with the secret - the example settings file only holds a placeholder. The Hindsight key only matters when its profile is on, but generating it up front makes that a one-line change; the container refuses to start without it. `scripts/render-config.sh` refuses to run while any enabled profile's secret is empty, so you cannot get a half-working stack by accident. Then check three things:
+    `init-env.sh` creates `.env` from the example, locks it down, and generates `CRAWL4AI_API_TOKEN`, `SEARXNG_SECRET` and `AINODE_HINDSIGHT_API_KEY`. The first two are needed for search and page extraction: Crawl4AI authenticates to the proxy with its token, and SearXNG signs its session cookies with the secret - the example settings file only holds a placeholder. The Hindsight key only matters when its profile is on, but generating it up front makes that a one-line change; the container refuses to start without it. `scripts/render-config.sh` refuses to run while any enabled profile's secret is empty, so you cannot get a half-working stack by accident. Then check three things:
 
     * **Host id.** `AINODE_USER_UID` is your `id -u`; it is compiled into the images, so set it before the first build. The GPU group ids (`getent group render`, `getent group video`, third field) are applied at container start, so a wrong value costs a restart, not a rebuild.
     * **`COMPOSE_PROFILES`** - which services this machine runs. Always on: `reverseproxy`. Optional: `ollama`, `prism`, `openwebui` (which brings `chroma`), `comfyui`, `kokoro`, `searxng`, `crawl4ai`, `strata`, `hindsight`, `hindsight-decider`; `llm` and `memory-manager` join only with the overlay described in [docs/memory-manager.md](memory-manager.md). The managed, preferred model server is the `llm` profile; it replaces managed `ollama`, `prism` and the old `muse` service. Standalone `ollama` and `prism` remain independent, unmanaged opt-ins. A service whose profile is not listed is neither built, nor pulled, nor started.

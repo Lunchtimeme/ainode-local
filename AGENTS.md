@@ -180,7 +180,7 @@ after accepting the certificate.
 - Hermes uses it through the `crawl4ai` plugin and
   `web.extract_backend: crawl4ai`.
 
-## Managed GPU routing (opt-in)
+## Managed GPU routing (default for new installations)
 
 With the `memory-manager` profile and `compose.memory.yml` overlay, use the
 [manager routes and maintenance procedure](docs/memory-manager.md) instead of
