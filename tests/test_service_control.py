@@ -714,7 +714,6 @@ class ControlServerTest(unittest.TestCase):
         stale.bind(str(path))
         stale.close()
         self.assertTrue(stat.S_ISSOCK(os.lstat(path).st_mode))
-        old_inode = os.lstat(path).st_ino
         server = self.module.ControlServer(
             path, RecordingController(True)
         )
@@ -722,7 +721,11 @@ class ControlServerTest(unittest.TestCase):
         server.bind()
         info = os.lstat(path)
         self.assertTrue(stat.S_ISSOCK(info.st_mode))
-        self.assertNotEqual(info.st_ino, old_inode)
+        # A filesystem may immediately reuse the stale socket's inode. Verify
+        # that the replacement actually listens at the original path instead.
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(1)
+            client.connect(str(path))
         self.assertEqual(stat.S_IMODE(info.st_mode), 0o600)
 
     def test_active_socket_is_refused_and_preserved(self):

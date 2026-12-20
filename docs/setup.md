@@ -200,8 +200,8 @@ That is why `.env.example` starts with only `searxng,crawl4ai`: it reaches a wor
     Remove the entries for services you did not enable; their hostnames answer `404` on purpose.
 
 9.  **Configure service URLs in Open WebUI:**
-    `ENABLE_SIGNUP` is a `.env` variable: create the admin account, then set it to `false` and restart Open WebUI (a restart, not a rebuild). Then add the internal endpoints:
-    *   **SearXNG (web search):** `http://ainode-searxng:8080`
+    `ENABLE_SIGNUP` is a `.env` variable: create the admin account, then set it to `false` and recreate Open WebUI (`docker compose up -d --no-deps openwebui`; a restart alone does not apply `.env` changes). Then add the internal endpoints:
+    *   **SearXNG (web search):** `http://ainode-searxng:8080/search`
     *   **ComfyUI (image generation):** `http://ainode-comfyui:8188`
     *   **Ollama (LLM backend, standalone/unmanaged):** `http://ainode-ollama:11434`
     *   **Bonsai 2.5 / Prism (profile `prism`, standalone/unmanaged):** `http://ainode-prism:8080/v1`
@@ -210,7 +210,7 @@ That is why `.env.example` starts with only `searxng,crawl4ai`: it reaches a wor
 
 Optional Bonsai 2.5 setup (weights, `models.ini`, Open WebUI connection) is documented in [AGENTS.md](../AGENTS.md); `ollama` and `prism` are independent standalone profiles, so the stack runs with Ollama alone, Prism alone, or both when unmanaged. For the managed stack, use `llm` and `memory-manager` with `compose.memory.yml`; its presets live in `data/llm/models.ini`.
 
-For VRAM management, `examples/openwebui/tools/native_image_gen_v2.py` can be imported through **Workspace → Tools** in Open WebUI; it unloads Ollama, Bonsai and ComfyUI models before and after image generation. That tool is the right place for an unload, and the same rule applies to an agent: **do not set `keep_alive: 0` per request to keep VRAM free.** An agent makes one request per step, so a zero keep-alive reloads the weights from disk between tool calls; leave Ollama's default (5 minutes) or send a longer `keep_alive` while a session runs, and free the seat once with `docker exec ainode-ollama ollama stop <model>` when the GPU is needed for something else.
+When using the Memory Manager, turn on `managed_mode` in the [native image tool](../examples/openwebui/tools/native_image_gen_v2.py) so the gateway handles GPU switching. For standalone VRAM management, `examples/openwebui/tools/native_image_gen_v2.py` can be imported through **Workspace → Tools** in Open WebUI; it unloads Ollama, Bonsai and ComfyUI models before and after image generation. That tool is the right place for an unload, and the same rule applies to an agent: **do not set `keep_alive: 0` per request to keep VRAM free.** An agent makes one request per step, so a zero keep-alive reloads the weights from disk between tool calls; leave Ollama's default (5 minutes) or send a longer `keep_alive` while a session runs, and free the seat once with `docker exec ainode-ollama ollama stop <model>` when the GPU is needed for something else.
 
 ## Turning services on and off
 
