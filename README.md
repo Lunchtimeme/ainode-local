@@ -111,4 +111,15 @@ In **Admin Panel → Settings**, configure the services you enabled. These are *
 
 Save, start a new chat and select your model. Attach a document, enable web search or try image generation from the chat. For models that call tools, you can also import the [native image tool](examples/openwebui/tools/native_image_gen_v2.py) under **Workspace → Tools**. Enable its `managed_mode` setting when using the Memory Manager.
 
+## Optional desktop tray
+
+On KDE Plasma or another desktop with a StatusNotifierItem tray, the icon shows VRAM pressure and lets you release the GPU or open the dashboard. **Skip this on headless systems or desktops without tray support.** The stack and Memory Manager work without it.
+
+After installing the [tray build dependencies](desktop/tray/#build), run from the repository root as your desktop user:
+
+```bash
+make -C desktop/tray && install -Dm755 desktop/tray/ainode-tray ~/.local/bin/ainode-tray
+AINODE_MANAGER_KEY_FILE="$PWD/data/memory-manager/manager.key" ~/.local/bin/ainode-tray &
+```
+
 [Full setup guide](docs/setup.md) · [Memory Manager](docs/memory-manager.md) · [Linux tray](desktop/tray/) · [Agent integrations](AGENTS.md)
